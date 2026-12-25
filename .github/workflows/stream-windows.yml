@@ -1,0 +1,358 @@
+name: Count streamed layouts and profile six desktop workloads on Windows
+on:
+  push:
+    branches: [experiment/stream-layouts]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: d53acf2574d2e5f1ce66494f6c76dd2acdabf221
+          persist-credentials: false
+      - name: Check inputs and add diagnostic counters
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d53acf2574d2e5f1ce66494f6c76dd2acdabf221
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Typesetter.swift)" = 31fc333fcc8fb4b4ece14c482427643e28a0fcfd
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Bench.swift)" = af99ca1215757a693b316007b0d8c5861fa96269
+          test "$(git rev-parse HEAD:Devkit/desktop/Package.swift)" = ca349258d069b52bcd820d4f33886516a9ca9cec
+          test "$(git rev-parse HEAD:Devkit/desktop/package.sh)" = 0390ad7ecdf8dc8ac7e07d8a88ee003fdb67d19c
+          test "$(git rev-parse HEAD:.github/actions/setup-ffmpeg/action.yml)" = b5dd0962f21870e6f6ab99bee363bf289ff0e892
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/ChatScenarios.swift)" = 4f7a072f6a61be93e20a45e6a3eb5d94d6b3028a
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/HardScenarios.swift)" = c8174df26d172fe3ebe6d782469d0820e2b1e4a3
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/SeededData.swift)" = f8c709fcc9a487b7b9356bcd70c90889dabb5ecd
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/TransitionScenarios.swift)" = bf236acc4b56706d844fbacc7d38163bcb7bb5d2
+          test "$(git rev-parse HEAD:Sources/LoomCore/ClusterLine.swift)" = afb14f5343e08c8edae4470e267266072607e7c1
+          test "$(git rev-parse HEAD:Devkit/desktop/Tests/LoomDesktopTests/TypesetterTests.swift)" = 3e707448f8ce74a8a7686533560cef00408466d9
+          cat >probe.patch <<'PATCH'
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          --- a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          @@ -57,5 +57,14 @@
+           
+               init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
+          +        let probe = type.streamProbe
+          +        let started = ContinuousClock.now
+                   let shaper = type.shaper, split = type.split(key.spans, keeps: !key.secret), text = split.text, breaker = split.breaker
+          +        probe?.made += 1
+          +        let long = text.length >= 1024 && key.spans.count > 1 && !key.secret
+          +        if long, let probe {
+          +            probe.splitting += ContinuousClock.now - started
+          +            probe.long += 1
+          +            probe.utf16Max = max(probe.utf16Max, text.length)
+          +        }
+                   let face = key.base ?? key.spans.first?.face ?? Face(family: "", size: 13, weight: 400)
+                   self.face = face
+          @@ -90,4 +99,9 @@
+                       ? Typesetter.StreamLayoutKey(start: key.spans[0].hashValue, width: key.width, face: face, lineHeight: key.lineHeight, truncation: key.truncation, natural: key.natural)
+                       : nil
+          +        if long, let probe, let streamKey, split.grewFrom != 0 {
+          +            probe.prefix += 1
+          +            if let prior = type.streamLayout(for: streamKey), prior.splitId != split.grewFrom { probe.mismatch += 1 }
+          +        }
+          +        let wrapping = ContinuousClock.now
+                   if key.quotes.isEmpty {
+                       var flow = LoomTextFlow<LoomClusterBreaker.Measurer.Line>(grid: grid, width: width, indent: indent)
+          @@ -100,4 +114,5 @@
+                           }
+                           if kept > 0 {
+          +                    if long { probe?.reused += kept }
+                               flow.reuse(previous.lines[..<kept], widths: previous.widths, next: previous.lines[kept].characterRange.location)
+                           }
+          @@ -123,4 +138,9 @@
+                       size = CGSize(width: ceil(layout.width), height: layout.height)
+                       boxes = layout.boxes
+          +        }
+          +        let widthStart = ContinuousClock.now
+          +        if long, let probe {
+          +            probe.lines += flowed.count
+          +            probe.wrapping += widthStart - wrapping
+                   }
+                   var kept: Range<CGFloat>? = CGFloat.leastNonzeroMagnitude..<CGFloat.infinity, quote = 0
+          @@ -137,4 +157,5 @@
+                   }
+                   size.width = breaker.size(size.width, width: width, keeping: wider)
+          +        if long, let probe { probe.widths += ContinuousClock.now - widthStart }
+                   let string = text.string
+                   let utf8View = string.utf8
+          @@ -604,4 +625,21 @@
+               private var streamLayouts: [StreamLayoutKey: StreamLayout] = [:]
+               private var olderStreamLayouts: [StreamLayoutKey: StreamLayout] = [:]
+          +    // Diagnostics for a synthetic workload. Keep no message contents.
+          +    final class StreamProbe {
+          +        var made = 0, long = 0, prefix = 0, mismatch = 0, skipped = 0
+          +        var lines = 0, reused = 0, totalOverflow = 0, overLimit = 0
+          +        var utf16Max = 0
+          +        var splitting = Duration.zero, wrapping = Duration.zero, widths = Duration.zero
+          +        let preserve = ProcessInfo.processInfo.environment["PROBE_KEEP_SPLIT"] == "1"
+          +        var summary: String {
+          +            "keep=\(preserve) layouts=\(made) long=\(long) utf16Max=\(utf16Max) prefix=\(prefix) mismatch=\(mismatch)"
+          +                + " overflows=\(totalOverflow) longOverflow=\(overLimit) skipped=\(skipped) lines=\(lines) reused=\(reused)"
+          +                + " splitMs=\(splitting / .milliseconds(1)) wrapMs=\(wrapping / .milliseconds(1)) widthMs=\(widths / .milliseconds(1))"
+          +        }
+          +    }
+          +
+          +    var streamProbe: StreamProbe?
+          +    let preserveSplit = ProcessInfo.processInfo.environment["PROBE_KEEP_SPLIT"] == "1"
+          +
+               private var nextSplitId = 0
+               private var splitLength = 0
+          @@ -689,4 +727,8 @@
+           
+               fileprivate func keepStreamLayout(_ layout: StreamLayout, for key: StreamLayoutKey) {
+          +        if preserveSplit, (starts[key.start] ?? olderStarts[key.start])?.id != layout.splitId {
+          +            streamProbe?.skipped += 1
+          +            return
+          +        }
+                   streamLayouts[key] = layout
+               }
+          @@ -705,5 +747,11 @@
+                       made = Split(spans, shaper, id: nextSplitId, growing: earlier)
+                   }
+          -        guard keeps, splitLength + made.text.length <= Self.splitCapacity else { return made }
+          +        guard keeps, splitLength + made.text.length <= Self.splitCapacity else {
+          +            if keeps, let probe = streamProbe {
+          +                probe.totalOverflow += 1
+          +                if made.text.length >= 1024 && spans.count > 1 { probe.overLimit += 1 }
+          +            }
+          +            return made
+          +        }
+                   splitLength += made.text.length
+                   splits[mark, default: []].append(made)
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Bench.swift b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          --- a/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          @@ -53,4 +53,5 @@
+               private var report: Report?
+               private var footprints: [Double] = []
+          +    private var profileText = ""
+           
+               init(_ name: String, frames: Int, output: URL, limit: CGSize?) throws {
+          @@ -101,5 +102,12 @@
+                   ticked = true
+                   StageTimes.current.start(frame: index)
+          -        if index == 0 { (usage, began) = (Usage(), .now) }
+          +        if index == 0 {
+          +            screen.type.streamProbe = Typesetter.StreamProbe()
+          +            (usage, began) = (Usage(), .now)
+          +        }
+          +        if index == frames, let probe = screen.type.streamProbe {
+          +            profileText = probe.summary
+          +            screen.type.streamProbe = nil
+          +        }
+                   if index == frames + Self.settle { report = measured() }
+                   if let report {
+          @@ -129,4 +137,5 @@
+                   report.settled = ProcessMemory.isReadable ? SettledMemory(footprints) : nil
+                   do {
+          +            try profileText.write(to: output.appendingPathExtension("probe"), atomically: true, encoding: .utf8)
+                       try JSONEncoder().encode(report).write(to: output)
+                       exit(0)
+          PATCH
+          git apply --check --whitespace=error probe.patch
+          git apply --whitespace=error probe.patch
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
+          git diff --stat
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package the Windows desktop client with capture
+        id: package
+        working-directory: Devkit/desktop
+        shell: bash
+        env:
+          LOOM_SWIFT_FLAGS: '-debug-info-format none -Xswiftc -use-ld=lld'
+        run: |
+          set -euo pipefail
+          swift --version
+          cargo --version
+          bash package.sh
+      - name: Profile six scenarios with synthetic data outside scoring
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          """Profile synthetic streamed and control scenes. These runs cannot score in Arena."""
+          import ctypes as C
+          from ctypes import wintypes as W
+          import json
+          import os
+          from pathlib import Path
+          from statistics import median, mean
+          import traceback
+          import subprocess
+          import threading
+
+          assert os.environ.get('HOST_KIND') == 'github-hosted'
+          app = Path('Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe').resolve()
+          assert app.is_file()
+          api = C.WinDLL('user32')
+          api.SetProcessDPIAware()
+          api.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
+          api.FindWindowW.restype = W.HWND
+          out = Path('evidence').resolve()
+          out.mkdir(exist_ok=True)
+
+
+          def watch(job, name, minimum_width, stop):
+              for _ in range(2000):
+                  if stop.wait(0.02) or job.poll() is not None:
+                      return
+                  handle = api.FindWindowW(None, name)
+                  if not handle:
+                      continue
+                  h = W.HWND(handle)
+                  owner = W.DWORD()
+                  api.GetWindowThreadProcessId(h, C.byref(owner))
+                  if owner.value != job.pid or not api.IsWindowVisible(h):
+                      continue
+                  client, window = W.RECT(), W.RECT()
+                  if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
+                      continue
+                  if client.right < 400:
+                      continue
+                  if client.right >= minimum_width and client.bottom >= 1360:
+                      return
+                  width = max(minimum_width,client.right) + window.right - window.left - client.right
+                  height = max(1360,client.bottom) + window.bottom - window.top - client.bottom
+                  ok = api.SetWindowPos(h,None,0,0,width,height,0x0002|0x0004|0x0010|0x0400)
+                  if not ok:
+                      raise OSError('Cannot fit the scene in the client area')
+                  api.GetClientRect(h,C.byref(client))
+                  print('Client', name, client.right, client.bottom, flush=True)
+                  if client.right < minimum_width or client.bottom < 1360:
+                      return
+
+
+          def run(name, width, frames, enabled):
+              label = name + ('-guard' if enabled else '-base')
+              path = out/(label+'.json')
+              log = out/(label+'.log')
+              stop = threading.Event()
+              child = dict(os.environ, PROBE_KEEP_SPLIT=str(int(enabled)))
+              print('Start',label,frames, flush=True)
+              with log.open('wb') as stream:
+                  job = subprocess.Popen([app,'--bench',name,'--frames',str(frames),'--json',path],
+                                         env=child,stdout=stream,stderr=subprocess.STDOUT)
+                  monitor = threading.Thread(target=watch,args=(job,name,width,stop),daemon=True)
+                  monitor.start()
+                  try:
+                      job.wait(timeout=330)
+                  except subprocess.TimeoutExpired:
+                      job.kill()
+                      job.wait()
+                      raise
+                  finally:
+                      stop.set()
+                      monitor.join(3)
+              output = log.read_text(errors='replace')
+              if job.returncode != 0:
+                  print(output[-2200:],flush=True)
+                  raise RuntimeError((label,job.returncode))
+              data=json.loads(path.read_bytes())
+              assert data['scenario']==name and data['frames']==data['painted']==len(data['frameMs'])==frames
+              if name!='window-resize':
+                  assert (data['window']['width'],data['window']['height'])==(width,1360)
+              stages=data['stages']
+              print('Diagnostic',label,frames,data['window'],data.get('graphics'),flush=True)
+              print('Measure',label,'processMs/frame',round(data['processMs']/frames,4),
+                    'frameMs',round(median(data['frameMs']),4),
+                    'p95',sorted(data['frameMs'])[(frames*95+99)//100-1],
+                    'peakMB',data['peakMegabytes'],flush=True)
+              for key in ('cpuMs','wallMs'):
+                  values=stages[key]
+                  assert len(values)==frames and all(len(row)==len(stages['names']) for row in values)
+                  print(key,label,{k:round(mean(v),4) for k,v in zip(stages['names'],zip(*values))}, flush=True)
+              result=path.with_suffix('.json.probe').read_text(encoding='utf-8')
+              assert 'keep='+str(enabled).lower() in result
+              print('PROBE540',label,result,flush=True)
+              return data['window']
+
+
+          failed=[]
+          for scene,width,frames,variants in [
+              ('chat-stream-burst',960,240,[False,True]),
+              ('push-while-streaming',520,120,[True,False]),
+              ('chat-rich-text',960,120,[False,True]),
+              ('chat-fling-live',960,120,[False]),
+              ('sidebar-drag-reflow',1500,120,[False]),
+              ('window-resize',1760,120,[False]),
+          ]:
+              try:
+                  windows=[run(scene,width,frames,flag) for flag in variants]
+                  assert all(w==windows[0] for w in windows)
+              except Exception:
+                  traceback.print_exc()
+                  failed.append(scene)
+          if failed:
+              raise SystemExit('Incomplete scenes: '+', '.join(failed))
+      - name: Check the regression on both cache paths and run related XCTest cases
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >test.patch <<'PATCH'
+          diff --git a/Devkit/desktop/Tests/LoomDesktopTests/TypesetterTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/TypesetterTests.swift
+          --- a/Devkit/desktop/Tests/LoomDesktopTests/TypesetterTests.swift
+          +++ b/Devkit/desktop/Tests/LoomDesktopTests/TypesetterTests.swift
+          @@ -445,6 +445,29 @@
+                   XCTAssertFalse(shaped.contains(old))
+               }
+           
+          +    func testAFullSplitCacheKeepsTheLastReusableStreamLayout() {
+          +        let prefix = "ABCDEFGHIJ"
+          +        func key(_ end: String) -> Typesetter.Key {
+          +            .init(spans: [Span(text: prefix, face: face), Span(text: end, face: face, kern: 1)], width: 1)
+          +        }
+          +        let first = type.block(key("1"))
+          +        let fragment = String(prefix.prefix(first.end(0)))
+          +        XCTAssertGreaterThan(first.lines, 3)
+          +        XCTAssertTrue(type.shaper.paragraphs.known.keys.contains { $0.text == fragment })
+          +        _ = block(String(repeating: "a", count: Typesetter.splitCapacity - prefix.count - 1))
+          +        _ = type.block(key("12"))
+          +        XCTAssertEqual(type.splits.values.joined().count, 2)
+          +        for index in 0..<HostTextShaper.capacity { _ = type.shaper.clusters(of: "\(index)", style: type.shaper.style(face)) }
+          +        for _ in 0..<8 { type.sweep() }
+          +        XCTAssertFalse(type.shaper.paragraphs.known.keys.contains { $0.text == fragment })
+          +        let made = type.block(key("123"))
+          +        XCTAssertFalse(type.shaper.paragraphs.known.keys.contains { $0.text == fragment })
+          +        let fresh = Typesetter(palette: type.palette, images: type.images).block(key("123"))
+          +        XCTAssertEqual(made.widths, fresh.widths)
+          +        XCTAssertEqual(made.baselines, fresh.baselines)
+          +        XCTAssertEqual(lines(made, prefix + "123"), lines(fresh, prefix + "123"))
+          +    }
+          +
+               func testAStreamedTextIsForgottenWhenItIsGone() {
+                   func stream(_ end: String) { _ = type.block(.init(spans: [Span(text: "one ", face: face), Span(text: end, face: face, kern: 1)], width: 60)) }
+                   stream("two")
+          PATCH
+          git apply --check --whitespace=error test.patch
+          git apply --whitespace=error test.patch
+          git diff --check
+          cd Devkit/desktop
+          lib=$(find ../gpui/target -type f -name loom_gpui.lib -print -quit)
+          test -n "$lib"
+          export LOOM_HOST_LIBRARY="$(cygpath -am "$(dirname "$lib")")"
+          export PATH="$PWD/dist/LoomDesktop:$PATH"
+          flags=(-c release -debug-info-format none -Xswiftc -use-ld=lld)
+          regression=testAFullSplitCacheKeepsTheLastReusableStreamLayout
+          PROBE_KEEP_SPLIT=1 swift test "${flags[@]}" --filter 'TypesetterTests|ElementTextTests' 2>&1 | tee guard.log
+          grep -F "$regression" guard.log | grep -Ei 'passed|succeeded'
+          set +e
+          PROBE_KEEP_SPLIT=0 swift test "${flags[@]}" --skip-build --filter "$regression" 2>&1 | tee base.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" -ne 0
+          grep -F "$regression" base.log | grep -i failed
+          grep -F 'XCTAssertFalse failed' base.log
+          echo 'Baseline reproduced the extra shaping. The guard passed the selected suite.'
