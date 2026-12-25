@@ -1,0 +1,123 @@
+name: Check alpha in HEIC and AVIF photos
+on:
+  push:
+    branches: [experiment/heif-alpha]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Kapuletti27/Loom
+          ref: e7b7b2c300f0fdfca07c21de4bcd95b07ab59b96
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the two revisions and the change
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = e7b7b2c300f0fdfca07c21de4bcd95b07ab59b96
+          test "$(git rev-parse HEAD^)" = fa69c0a404b43089f3475d053022d43066f8a90c
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 5
+          test "$(git rev-parse HEAD:Devkit/media/README.md)" = 4f008e89b60a97ba835a69ca42067fd22850e7a2
+          test "$(git rev-parse HEAD:Devkit/media/fixtures/alpha.avif)" = 5bd95777a9cd396ed01588fab395958d462ad1e4
+          test "$(git rev-parse HEAD:Devkit/media/fixtures/mask.heic)" = b4daf48a3a4361abff10999c97515ba10c0c9965
+          test "$(git rev-parse HEAD:Devkit/media/src/heif.rs)" = 449c0b63ff89d3079d3e4e6d1abcb1494fd90a72
+          test "$(git rev-parse HEAD:Devkit/media/src/heif/tests.rs)" = 39205307f54c2b994471222e75b3fce161634b9d
+          git diff --check HEAD^ HEAD
+          git diff HEAD^ HEAD | bash scripts/unsafe-diff.sh -
+          rustfmt --edition 2024 --config use_small_heuristics=Max --check Devkit/media/src/heif.rs
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Retrieve only the three sample images and verify their blob IDs
+        shell: bash
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          mkdir -p target/samples
+          samples=https://raw.githubusercontent.com/lexeler/telegram-macos/62e5fd9d64495147b9ac374f6ba9fa079096ea48/packages/ImageDecodeXPC/Tests/ImageDecodeHEIFTests/Samples
+          sample() {
+            curl --fail --silent --show-error --retry 2 "$samples/$1" -o "target/samples/$1"
+            test "$(git hash-object --no-filters "target/samples/$1")" = "$2"
+          }
+          sample alpha-large.heic 3cd150f5d81d00db3f4009a35ef984c5a545afe5
+          sample alpha.avif 24b8c9d2a1d4402e0b34eaa79c7f48f08fd78adb
+          sample alpha.heic 8de67ccfa210310e2262487c439ab48e500d8e80
+      - name: Compare the public API and test the library
+        shell: bash
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          mkdir -p examples
+          test ! -e examples/opacity.rs
+          cat >examples/opacity.rs <<'RS'
+          use loom_media::*;
+          use std::{env, fs};
+
+          fn main() {
+              let side = env::args().nth(1).unwrap();
+              for name in ["alpha.avif", "alpha.heic", "alpha-large.heic"] {
+                  let data = fs::read(format!("target/samples/{name}")).unwrap();
+                  let media = loom_media_open_bytes(data.as_slice().into());
+                  assert_ne!(media, 0, "{name} {:?}", loom_media_refusal());
+                  assert_eq!(loom_media_frame_count(media), 1);
+                  let (width, height, pixels) = loom_media_take_still(media, u32::MAX).unwrap();
+                  loom_media_close(media);
+                  let large = name == "alpha-large.heic";
+                  let expected = if large { (1200, 900) } else { (96, 64) };
+                  assert_eq!((width, height), expected);
+                  assert_eq!(pixels.len(), width as usize * height as usize * 4);
+                  let path = format!("target/samples/{name}.rgba");
+                  if side == "base" {
+                      assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
+                      fs::write(&path, &pixels).unwrap();
+                  } else {
+                      let before = fs::read(&path).unwrap();
+                      assert_eq!(before.len(), pixels.len());
+                      for (i, (p, q)) in pixels.chunks_exact(4).zip(before.chunks_exact(4)).enumerate() {
+                          let x = i as u32 % width;
+                          let y = i as u32 / width;
+                          let expected = if x >= width/2 && y >= height/2 { 128 } else { 255 };
+                          assert!(p[3].abs_diff(expected) <= u8::from(large), "{name} at {x},{y}: {p:?}");
+                          for c in 0..3 {
+                              let value = (q[c] as u32 * p[3] as u32 + 127) / 255;
+                              assert_eq!(p[c] as u32, value, "{name} at {x},{y} channel {c}");
+                          }
+                      }
+                  }
+                  let translucent = pixels.chunks_exact(4).filter(|p| p[3] < 255).count();
+                  println!("HEIF {side} {name} {width}x{height} total={} nonopaque={translucent}", pixels.len()/4);
+              }
+          }
+          RS
+          cargo --version
+          for side in base head; do
+            if [ "$side" = base ]; then
+              git restore --source=HEAD^ --worktree -- src/heif.rs src/heif/tests.rs README.md fixtures/alpha.avif fixtures/mask.heic
+            else
+              git restore --source=HEAD --worktree -- src/heif.rs src/heif/tests.rs README.md fixtures/alpha.avif fixtures/mask.heic
+              git diff --exit-code
+            fi
+            echo "$side $(git hash-object --path=src/heif.rs src/heif.rs)"
+            cargo build --locked --release
+            cargo run --locked --release --example opacity -- "$side"
+            cargo test --locked --release -- --test-threads=1
+            if [ "$RUNNER_OS" = Windows ]; then
+              clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
+              target/release/abi.exe
+            else
+              cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+              LD_LIBRARY_PATH="$PWD/target/release" target/abi
+            fi
+            echo "HEIF $side C ABI passed"
+          done
