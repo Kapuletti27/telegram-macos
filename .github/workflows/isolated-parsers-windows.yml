@@ -1,4 +1,4 @@
-name: Client PNG reads with bounded temporary buffers
+name: Compare direct PNG rows in six process orders
 on:
   push:
     branches: [experiment/png-client-reads]
@@ -17,12 +17,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/Loom
-          ref: bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
+          ref: fe095f752eeb471941e23c769666250371db29b3
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 8a3c44ca736b03e25593456e64fb781421c6ffbf
+          ref: 801d75f1425e77370da535b58a7ef5f6152058e4
           path: .client
           persist-credentials: false
           sparse-checkout: packages/ImageDecodeXPC/Sources/LoomMediaNative
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
+          test "$(git rev-parse HEAD)" = fe095f752eeb471941e23c769666250371db29b3
           test "$(git rev-parse HEAD:Devkit/media/src/large_png.rs)" = 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf
           test "$(git rev-parse HEAD:Devkit/media/Cargo.lock)" = 664e75bc9be731d5cfc30cae046adcf4233563d1
           client=packages/ImageDecodeXPC/Sources/LoomMediaNative
@@ -38,7 +38,7 @@ jobs:
           test "$(git -C .client rev-parse "HEAD:$client/include/LoomMediaNative.h")" = 06a71df37a3523fd9cfabe7bfdde6302c663fccd
           cat >png.patch <<'PATCH'
           diff --git a/Devkit/media/src/large_png.rs b/Devkit/media/src/large_png.rs
-          index 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf..0da999032c3fb5742ec2d224cebab37421f89c34 100644
+          index 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf..1473cf39603af6728f25432e6ee5dca1b7dac521 100644
           --- a/Devkit/media/src/large_png.rs
           +++ b/Devkit/media/src/large_png.rs
           @@ -6,7 +6,7 @@ use std::io::Cursor;
@@ -50,7 +50,7 @@ jobs:
                let header = decoder.read_header_info().ok()?;
                let (width, height) = (header.width, header.height);
                if header.interlaced
-          @@ -23,45 +23,63 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+          @@ -23,45 +23,55 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
                if info.animation_control.is_some() || info.frame_control.is_some() {
                    return None;
                }
@@ -86,30 +86,27 @@ jobs:
                for top in (0..height as usize).step_by(rows) {
                    let block = &mut stripe[..rows.min(height as usize - top) * stride];
                    for line in block.chunks_exact_mut(stride) {
+          +            if packed == channels {
+          +                reader.read_row(line).ok()??;
+          +                continue;
+          +            }
                        let row = reader.next_row().ok()??;
           -            if gray {
           -                for (to, &[l, a]) in line
-          +            let data = row.data();
-          +            if packed == channels {
-          +                line.copy_from_slice(data);
-          +            } else {
-          +                for (out, pixel) in line
-                               .as_chunks_mut::<4>()
-                               .0
-                               .iter_mut()
+          -                    .as_chunks_mut::<4>()
+          -                    .0
+          -                    .iter_mut()
           -                    .zip(row.data().as_chunks::<2>().0)
-          +                    .zip(data.chunks_exact(channels))
-                           {
+          -                {
           -                    *to = [l, l, l, a];
-          +                    *out = match *pixel {
-          +                        [l] => [l, l, l, 255],
-          +                        [l, a] => [l, l, l, a],
-          +                        [r, g, b] => [r, g, b, 255],
-          +                        _ => return None,
-          +                    };
-                           }
+          -                }
           -            } else {
           -                line.copy_from_slice(row.data());
+          +            match channels {
+          +                1 => expand::<1>(line, row.data(), |[l]| [l, l, l, 255]),
+          +                2 => expand::<2>(line, row.data(), |[l, a]| [l, l, l, a]),
+          +                3 => expand::<3>(line, row.data(), |[r, g, b]| [r, g, b, 255]),
+          +                _ => return None,
                        }
                    }
                    if let Some(colors) = &colors {
@@ -128,7 +125,25 @@ jobs:
                }
                reader.finish().ok()?;
                if let Some(orientation) = orientation {
-          @@ -161,6 +179,46 @@ mod tests {
+          @@ -76,6 +86,17 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               Media::still(size, pixels)
+           }
+
+          +fn expand<const N: usize>(line: &mut [u8], data: &[u8], color: impl Fn([u8; N]) -> [u8; 4]) {
+          +    for (out, &pixel) in line
+          +        .as_chunks_mut::<4>()
+          +        .0
+          +        .iter_mut()
+          +        .zip(data.as_chunks::<N>().0)
+          +    {
+          +        *out = color(pixel);
+          +    }
+          +}
+          +
+           #[cfg(test)]
+           mod tests {
+               use super::*;
+          @@ -161,6 +182,46 @@ mod tests {
                    assert_eq!(&pixels[4..8], [0, 0, 0, 255]);
                }
 
@@ -191,7 +206,7 @@ jobs:
           for side in base head; do
             if [ "$side" = head ]; then
               (cd ../.. && git apply --whitespace=error png.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
-              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 0da999032c3fb5742ec2d224cebab37421f89c34
+              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 1473cf39603af6728f25432e6ee5dca1b7dac521
             fi
             echo "$side $(git hash-object src/large_png.rs)"
             mkdir -p "target/$side"
@@ -223,6 +238,7 @@ jobs:
           set -euo pipefail
           cat >target/read.py <<'PY'
           """Large PNG probe for the public C entry point used by ImageDecodeXPC."""
+          from base64 import b64decode
           import ctypes as C
           from contextlib import ExitStack
           import hashlib
@@ -245,7 +261,15 @@ jobs:
               ('rgb-key',8193,257,2,8),('gray-key',8193,257,0,8),
               ('palette',16401,43,3,8),('palette-key',16401,43,3,8),
               ('small',640,480,2,8),('step4',47,24581,2,8),
+              ('tall-rgba',137,9293,6,8),('tall-ga',137,9293,4,8),
+              ('tall-rgb-key',137,9293,2,8),('tall-gray-key',137,9293,0,8),
+              ('tall-palette-key',137,9293,3,8),('rgb-p3',8193,71,2,8),
+              ('gray-icc',8193,71,0,8),('rgba-p3',8193,71,6,8),
           ]
+
+          # iCCP payloads generated with moxcms new_display_p3 and new_gray_with_gamma(1.0).
+          DISPLAY_P3 = b64decode('cHJvZmlsZQAAeJylkT1LA0EQht+NQmI+ClEEJcWBCBYWhwcWwiHEA8EqxA+MVpfNXTxIzuMuIVj7Byws/AdaiTZCsLRRbATFX6CNhYhB23X2VrhG0zgw7MPsO+w7s0BqExTDOtDy22FlpaRtVbe19CvymEQGOnI2jwIMjK9rMHk+TA/W/Rq5kB4EWIZ4vKG4KLmmWJfMd+06sUU8F65XlomlJ62h+FByTfG55G47aBPfx70eJy17Js7XnYgTvxPrPAhJk9KIF+TMys7BI2D2hBBXSW31FrgwgWwvqc0uAqNZ4OYuco15VXuZASxDiKczIZb6YJenwIhD+SnEWxcsfRTYoR1LhyhTrgt8nACFKjBGXrM7/71P/PXN+E/YxLGanxZdYGg1O/xn7/I27/gba3JHlEVY8BAhQBM29qGhDOMP/VSsL6ODGqk9cFJb2EOLOj3437E4ZPE=')
+          GRAY = b64decode('cHJvZmlsZQAAeJxjYGC0YAACFgcGhty8kiL3IMfIiMgoBfZXDDwMkgwcDAYM3InJxQUMeMG3wwyMIPqyMn51WAFLckZiCpDeAsQ62SFBzkD6ARDzlZcUlADpd0AsklxQBGQzMgHZZsVpxkYQrU9VGRhcjP//v7bu/3/7zwyM21YwMHCmAvHX///flTMwsk9JLi0qg9rDyMgA8hmE89kW7GJGsRm5OaXJMBVAzJOaFxoMpKWAWIYhgKGUIYkhhyGTIZlBgcGFIZ8hlyERyMsDABVkMRQ=')
 
 
           def chunk(kind, value):
@@ -257,16 +281,23 @@ jobs:
               channels = {0:1,2:3,3:1,4:2,6:4}[model]
               stride = channels*(bits//8)
               prefix = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,bits,model,0,0,0))
+              if key.endswith('-p3'):
+                  prefix+=chunk(b'iCCP',DISPLAY_P3)
+              if key=='gray-icc':
+                  prefix+=chunk(b'iCCP',GRAY)
               if model==3:
                   prefix+=chunk(b'PLTE',bytes((i*19+37)%256 for i in range(768)))
-              if key.endswith('-key'):
+              colored=key=='tall-rgb-key'
+              if colored:
+                  prefix+=chunk(b'tRNS',struct.pack('>HHH',200,40,16))
+              elif key.endswith('-key'):
                   prefix+=chunk(b'tRNS',bytes(2*channels) if model!=3 else bytes([0,127,255]))
               rows = []
               for i in range(31):
                   buf = bytearray()
                   for x in range(w):
                       if (x+3*i)%19==0:
-                          buf.extend(bytes(stride))
+                          buf.extend(bytes([200,40,16]) if colored else bytes(stride))
                       elif x%83<70:
                           buf.extend(bytes(((x//83)*17+q*31+i*43)%256 for q in range(stride)))
                       else:
@@ -325,10 +356,10 @@ jobs:
               order=list(permutations((0,1,2)))
               data={k:[] for k,*_ in CASES}
               verified={}
-              for repeat in range(2):
+              for repeat,launch in enumerate(order):
                   with ExitStack() as stack:
                       processes={}
-                      for idx in ([0,1,2] if not repeat else [2,1,0]):
+                      for idx in launch:
                           side='head' if idx==1 else 'base'
                           env=os.environ.copy()
                           env['LD_LIBRARY_PATH']=os.pathsep.join(filter(None,[str(TARGET/side), env.get('LD_LIBRARY_PATH')]))
@@ -336,7 +367,9 @@ jobs:
                                              stdin=subprocess.PIPE,stdout=subprocess.PIPE)
                           processes[idx]=p
                           stack.callback(p.kill)
-                      for key,*_ in (CASES[::-1] if repeat else CASES):
+                      offset=(repeat//2)*7
+                      inputs=CASES[offset:]+CASES[:offset]
+                      for key,*_ in (inputs[::-1] if repeat%2 else inputs):
                           digests=[send(p,'check',key) for p in processes.values()]
                           assert len(set(digests))==1 and verified.setdefault(key,digests[0])==digests[0],(key,digests)
                           for _ in range(2):
@@ -344,7 +377,7 @@ jobs:
                                   send(p,'time',key)
                           for n in range(12):
                               row=[0,0,0]
-                              for idx in order[(n+repeat*3)%6]:
+                              for idx in order[(n+repeat)%6]:
                                   row[idx]=int(send(processes[idx],'time',key))
                               data[key].append(row)
                           print('pixels',key,digests[0],flush=True)
