@@ -1,4 +1,4 @@
-name: Client PNG read comparison through LoomMediaNative
+name: Client PNG reads with bounded temporary buffers
 on:
   push:
     branches: [experiment/png-client-reads]
@@ -38,7 +38,7 @@ jobs:
           test "$(git -C .client rev-parse "HEAD:$client/include/LoomMediaNative.h")" = 06a71df37a3523fd9cfabe7bfdde6302c663fccd
           cat >png.patch <<'PATCH'
           diff --git a/Devkit/media/src/large_png.rs b/Devkit/media/src/large_png.rs
-          index d260460..8270796 100644
+          index 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf..0da999032c3fb5742ec2d224cebab37421f89c34 100644
           --- a/Devkit/media/src/large_png.rs
           +++ b/Devkit/media/src/large_png.rs
           @@ -6,7 +6,7 @@ use std::io::Cursor;
@@ -50,7 +50,7 @@ jobs:
                let header = decoder.read_header_info().ok()?;
                let (width, height) = (header.width, header.height);
                if header.interlaced
-          @@ -23,20 +23,26 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+          @@ -23,45 +23,63 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
                if info.animation_control.is_some() || info.frame_control.is_some() {
                    return None;
                }
@@ -74,15 +74,16 @@ jobs:
                    .as_deref()
                    .and_then(Orientation::from_exif_chunk);
           -    let stride = width as usize * 4;
+          -    let rows = (1 << 20) / stride / step as usize * step as usize;
           +    let packed = match channels {
           +        1 | 3 if colors.is_none() => channels,
           +        _ => 4,
           +    };
           +    let stride = width as usize * packed;
-               let rows = (1 << 20) / stride / step as usize * step as usize;
+          +    let rows = (1 << 20) / (width as usize * 4) / step as usize * step as usize;
                let mut stripe = vec![0; rows.min(height as usize) * stride];
                let mut pixels = Vec::with_capacity(size.bytes);
-          @@ -44,24 +50,36 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               for top in (0..height as usize).step_by(rows) {
                    let block = &mut stripe[..rows.min(height as usize - top) * stride];
                    for line in block.chunks_exact_mut(stride) {
                        let row = reader.next_row().ok()??;
@@ -127,6 +128,53 @@ jobs:
                }
                reader.finish().ok()?;
                if let Some(orientation) = orientation {
+          @@ -161,6 +179,46 @@ mod tests {
+                   assert_eq!(&pixels[4..8], [0, 0, 0, 255]);
+               }
+
+          +    #[test]
+          +    fn a_large_rgb_picture_keeps_its_colour_key_across_stripes() {
+          +        let (width, height) = (8193, 33);
+          +        let key = [200, 40, 16];
+          +        let picture = RgbImage::from_fn(width, height, |x, y| {
+          +            Rgb(if (x + y) % 3 == 0 {
+          +                key
+          +            } else {
+          +                [x as u8, y as u8, (x ^ y) as u8]
+          +            })
+          +        });
+          +        for transparent in [false, true] {
+          +            let mut data = Vec::new();
+          +            let mut encoder = png::Encoder::new(&mut data, width, height);
+          +            encoder.set_color(ColorType::Rgb);
+          +            if transparent {
+          +                encoder.set_trns(vec![0, key[0], 0, key[1], 0, key[2]]);
+          +            }
+          +            encoder
+          +                .write_header()
+          +                .unwrap()
+          +                .write_image_data(picture.as_raw())
+          +                .unwrap();
+          +            let expected = picture
+          +                .pixels()
+          +                .flat_map(|&Rgb(rgb)| {
+          +                    if transparent && rgb == key {
+          +                        [0; 4]
+          +                    } else {
+          +                        [rgb[0], rgb[1], rgb[2], 255]
+          +                    }
+          +                })
+          +                .collect::<Vec<_>>();
+          +            assert_eq!(
+          +                shown(&data, (4097, 17)),
+          +                still::shrunk::<4>(&expected, width, 2)
+          +            );
+          +        }
+          +    }
+          +
+               #[test]
+               fn normal_pictures_stay_on_the_existing_path_and_large_animations_are_refused() {
+                   let png = |width, animated| {
           PATCH
           git apply --check --whitespace=error png.patch
           rustc --version
@@ -143,7 +191,7 @@ jobs:
           for side in base head; do
             if [ "$side" = head ]; then
               (cd ../.. && git apply --whitespace=error png.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
-              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 974ceb2eedefce358dd3b6e641b7726dda2e2452
+              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 0da999032c3fb5742ec2d224cebab37421f89c34
             fi
             echo "$side $(git hash-object src/large_png.rs)"
             mkdir -p "target/$side"
