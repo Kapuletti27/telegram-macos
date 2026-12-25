@@ -1,73 +1,321 @@
-name: Reference pixels from Apple ImageIO on Intel
+name: Client PNG read comparison through LoomMediaNative
 on:
   push:
-    branches: [experiment/tiff-scan-check]
-permissions: {}
+    branches: [experiment/png-client-reads]
+permissions:
+  contents: read
 jobs:
-  reference:
+  compare:
     if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
-    runs-on: macos-15-intel
-    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 28
     steps:
-      - name: Ask ImageIO for the sRGB pixels of each generated four-pixel file
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: 8a3c44ca736b03e25593456e64fb781421c6ffbf
+          path: .client
+          persist-credentials: false
+          sparse-checkout: packages/ImageDecodeXPC/Sources/LoomMediaNative
+      - name: Verify upstream files and the experimental patch
         shell: bash
         run: |
-          set -eu
-          sw_vers
-          swift --version
-          cat > "$RUNNER_TEMP/Reference.swift" <<'SWIFT'
-          import CoreGraphics
-          import Foundation
-          import ImageIO
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
+          test "$(git rev-parse HEAD:Devkit/media/src/large_png.rs)" = 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf
+          test "$(git rev-parse HEAD:Devkit/media/Cargo.lock)" = 664e75bc9be731d5cfc30cae046adcf4233563d1
+          client=packages/ImageDecodeXPC/Sources/LoomMediaNative
+          test "$(git -C .client rev-parse "HEAD:$client/LoomMediaNative.c")" = cb376bdc80bcd7fea9ee81b3da1fa1e2ddf51db3
+          test "$(git -C .client rev-parse "HEAD:$client/include/LoomMediaNative.h")" = 06a71df37a3523fd9cfabe7bfdde6302c663fccd
+          cat >png.patch <<'PATCH'
+          diff --git a/Devkit/media/src/large_png.rs b/Devkit/media/src/large_png.rs
+          index d260460..8270796 100644
+          --- a/Devkit/media/src/large_png.rs
+          +++ b/Devkit/media/src/large_png.rs
+          @@ -6,7 +6,7 @@ use std::io::Cursor;
+           pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               let mut decoder = Decoder::new_with_limits(Cursor::new(data), Limits { bytes: 8 << 20 });
+               decoder.set_ignore_text_chunk(true);
+          -    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+          +    decoder.set_transformations(Transformations::normalize_to_color8());
+               let header = decoder.read_header_info().ok()?;
+               let (width, height) = (header.width, header.height);
+               if header.interlaced
+          @@ -23,20 +23,26 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               if info.animation_control.is_some() || info.frame_control.is_some() {
+                   return None;
+               }
+          -    let gray = match reader.output_color_type() {
+          -        (ColorType::Rgba, BitDepth::Eight) => false,
+          -        (ColorType::GrayscaleAlpha, BitDepth::Eight) => true,
+          +    let channels = match reader.output_color_type() {
+          +        (ColorType::Grayscale, BitDepth::Eight) => 1,
+          +        (ColorType::GrayscaleAlpha, BitDepth::Eight) => 2,
+          +        (ColorType::Rgb, BitDepth::Eight) => 3,
+          +        (ColorType::Rgba, BitDepth::Eight) => 4,
+                   _ => return None,
+               };
+               let colors = info
+                   .icc_profile
+                   .as_deref()
+          -        .and_then(|profile| Colors::profile::<4>(profile, gray));
+          +        .and_then(|profile| Colors::profile::<4>(profile, channels <= 2));
+               let orientation = info
+                   .exif_metadata
+                   .as_deref()
+                   .and_then(Orientation::from_exif_chunk);
+          -    let stride = width as usize * 4;
+          +    let packed = match channels {
+          +        1 | 3 if colors.is_none() => channels,
+          +        _ => 4,
+          +    };
+          +    let stride = width as usize * packed;
+               let rows = (1 << 20) / stride / step as usize * step as usize;
+               let mut stripe = vec![0; rows.min(height as usize) * stride];
+               let mut pixels = Vec::with_capacity(size.bytes);
+          @@ -44,24 +50,36 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+                   let block = &mut stripe[..rows.min(height as usize - top) * stride];
+                   for line in block.chunks_exact_mut(stride) {
+                       let row = reader.next_row().ok()??;
+          -            if gray {
+          -                for (to, &[l, a]) in line
+          +            let data = row.data();
+          +            if packed == channels {
+          +                line.copy_from_slice(data);
+          +            } else {
+          +                for (out, pixel) in line
+                               .as_chunks_mut::<4>()
+                               .0
+                               .iter_mut()
+          -                    .zip(row.data().as_chunks::<2>().0)
+          +                    .zip(data.chunks_exact(channels))
+                           {
+          -                    *to = [l, l, l, a];
+          +                    *out = match *pixel {
+          +                        [l] => [l, l, l, 255],
+          +                        [l, a] => [l, l, l, a],
+          +                        [r, g, b] => [r, g, b, 255],
+          +                        _ => return None,
+          +                    };
+                           }
+          -            } else {
+          -                line.copy_from_slice(row.data());
+                       }
+                   }
+                   if let Some(colors) = &colors {
+                       colors.apply::<4>(block);
+                   }
+          -        premultiply(block);
+          -        pixels.extend(still::shrunk::<4>(block, width, step));
+          +        pixels.extend(match packed {
+          +            1 => still::shrunk::<1>(block, width, step),
+          +            3 => still::shrunk::<3>(block, width, step),
+          +            _ => {
+          +                premultiply(block);
+          +                still::shrunk::<4>(block, width, step)
+          +            }
+          +        });
+               }
+               reader.finish().ok()?;
+               if let Some(orientation) = orientation {
+          PATCH
+          git apply --check --whitespace=error png.patch
+          rustc --version
+          clang --version
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          echo "PNG_PYTHON=$py" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Test both locked Release builds and the C ABI
+        shell: bash
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          client=../../.client/packages/ImageDecodeXPC/Sources/LoomMediaNative
+          for side in base head; do
+            if [ "$side" = head ]; then
+              (cd ../.. && git apply --whitespace=error png.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
+              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 974ceb2eedefce358dd3b6e641b7726dda2e2452
+            fi
+            echo "$side $(git hash-object src/large_png.rs)"
+            mkdir -p "target/$side"
+            cargo build --locked --release
+            cargo test --locked --release -- --test-threads=1
+            if [ "$RUNNER_OS" = Windows ]; then
+              clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
+              target/release/abi.exe
+              cp target/release/loom_media.dll "target/$side/"
+              MSYS2_ARG_CONV_EXCL=/EXPORT: clang -O2 -shared -Iinclude -I"$client/include" "$client/LoomMediaNative.c" target/release/loom_media.dll.lib \
+                -o "target/$side/wrapper.dll" -Xlinker /EXPORT:loom_picture_read -Xlinker /EXPORT:loom_animation_open \
+                -Xlinker /EXPORT:loom_animation_start -Xlinker /EXPORT:loom_animation_read -Xlinker /EXPORT:loom_animation_close
+            else
+              cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+              LD_LIBRARY_PATH="$PWD/target/release" target/abi
+              cp target/release/libloom_media.so "target/$side/"
+              clang -O2 -fPIC -shared -Iinclude -I"$client/include" "$client/LoomMediaNative.c" \
+                -L"target/$side" -lloom_media -o "target/$side/wrapper.so"
+            fi
+          done
+          test "$(git diff --name-only)" = Devkit/media/src/large_png.rs
+          if [ "$RUNNER_OS" = Windows ]; then ext=loom_media.dll; else ext=libloom_media.so; fi
+          if cmp -s "target/base/$ext" "target/head/$ext"; then exit 1; fi
+          sha256sum "target/base/$ext" "target/head/$ext"
+      - name: Compare pixels and interleaved read times
+        shell: bash
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          cat >target/read.py <<'PY'
+          """Large PNG probe for the public C entry point used by ImageDecodeXPC."""
+          import ctypes as C
+          from contextlib import ExitStack
+          import hashlib
+          from itertools import permutations
+          import os
+          from pathlib import Path
+          from statistics import median
+          import struct
+          import subprocess
+          import sys
+          from time import perf_counter_ns
+          import zlib
 
-          let samples: [(String, String)] = [
-              ("TIFF-8-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAAACA4i3I1fD/AAA="),
-              ("TIFF-8-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/AOLVAAAt8AA="),
-              ("TIFF-8-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAAAAAACAgADiAC3IyADVAPD//wAAAAA="),
-              ("TIFF-8-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAICAyMj//wAA4gDVAAAAAAAtAPAAAAA="),
-              ("TIFF-9-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAgICAYq3IVXD/gIA="),
-              ("TIFF-9-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/gGJVgICtcIA="),
-              ("TIFF-9-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAACAAIAAgABiAK0AyABVAHAA/wCAAIA="),
-              ("TIFF-9-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAIAAyAD/AIAAYgBVAIAAgACtAHAAgAA="),
-              ("PSD-3-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAMAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
-              ("PSD-3-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAMAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
-              ("PSD-7-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAcAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
-              ("PSD-7-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAcAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
-              ("BMP-core-8", "Qk0eAwAAAAAAABoDAAAMAAAABAABAAEACAAAAP8A/wD/AACAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQID"),
-              ("BMP-core-24", "Qk0mAAAAAAAAABoAAAAMAAAABAABAAEAGAAAAP8A/wD/AACAgIA="),
+          TARGET = Path('target').resolve()
+          CASES = [
+              ('rgb',8193,257,2,8),('gray',8193,257,0,8),
+              ('rgb16',8193,131,2,16),('gray16',8193,131,0,16),
+              ('tall-rgb',1080,10001,2,8),('tall-gray',1080,10001,0,8),
+              ('rgba',8193,257,6,8),('gray-alpha',8193,257,4,8),
+              ('rgb-key',8193,257,2,8),('gray-key',8193,257,0,8),
+              ('palette',16401,43,3,8),('palette-key',16401,43,3,8),
+              ('small',640,480,2,8),('step4',47,24581,2,8),
           ]
 
-          func read(_ text: String) -> [UInt8]? {
-              guard let bytes = Data(base64Encoded: text),
-                    let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                    image.width == 4, image.height == 1,
-                    let srgb = CGColorSpace(name: CGColorSpace.sRGB),
-                    let context = CGContext(data: nil, width: 4, height: 1, bitsPerComponent: 8, bytesPerRow: 16,
-                        space: srgb, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
-              else { return nil }
-              context.setBlendMode(.copy)
-              context.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 1))
-              guard let pixels = context.makeImage()?.dataProvider?.data else { return nil }
-              return Array(pixels as Data)
-          }
 
-          let target: [UInt8] = [0,0,0,255,82,132,32,255,14,216,222,255,255,255,255,255]
-          var controls = 0
-          for (name, sample) in samples {
-              guard let values = read(sample) else {
-                  print("unreadable", name)
-                  continue
-              }
-              precondition(values.count == 16)
-              if name.hasPrefix("TIFF-") {
-                  let error = zip(values, target).map { abs(Int($0) - Int($1)) }.max() ?? 255
-                  print("reference", name, values, "max difference", error)
-              } else {
-                  print("control", name, values)
-                  if name == "PSD-3-8" && values[0] >= 250 && values[5] >= 250 && values[10] >= 250 { controls += 1 }
-              }
-          }
-          precondition(controls == 1)
-          SWIFT
-          swift "$RUNNER_TEMP/Reference.swift"
+          def chunk(kind, value):
+              return struct.pack('>I',len(value))+kind+value+struct.pack('>I',zlib.crc32(kind+value))
+
+
+          def make(case):
+              key,w,h,model,bits = case
+              channels = {0:1,2:3,3:1,4:2,6:4}[model]
+              stride = channels*(bits//8)
+              prefix = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,bits,model,0,0,0))
+              if model==3:
+                  prefix+=chunk(b'PLTE',bytes((i*19+37)%256 for i in range(768)))
+              if key.endswith('-key'):
+                  prefix+=chunk(b'tRNS',bytes(2*channels) if model!=3 else bytes([0,127,255]))
+              rows = []
+              for i in range(31):
+                  buf = bytearray()
+                  for x in range(w):
+                      if (x+3*i)%19==0:
+                          buf.extend(bytes(stride))
+                      elif x%83<70:
+                          buf.extend(bytes(((x//83)*17+q*31+i*43)%256 for q in range(stride)))
+                      else:
+                          buf.extend(bytes((x+i*23+q*53)%256 for q in range(stride)))
+                  rows.append(b'\0'+bytes(buf))
+              compressor = zlib.compressobj(1)
+              binary = b''.join(compressor.compress(rows[y%31]) for y in range(h))+compressor.flush()
+              data = prefix+chunk(b'IDAT',binary)+chunk(b'IEND',b'')
+              assert w*h//256<=len(data)
+              return data
+
+
+          def decode_loop(side):
+              path = TARGET / side
+              with ExitStack() as stack:
+                  if os.name=='nt':
+                      stack.enter_context(os.add_dll_directory(str(path)))
+                  dll = C.CDLL(str(path / ('wrapper.dll' if os.name=='nt' else 'wrapper.so')))
+                  read = dll.loom_picture_read
+                  ptr, size, u32 = C.POINTER(C.c_uint8), C.c_size_t, C.c_uint32
+                  read.argtypes = [ptr,size,ptr,size,C.POINTER(u32),C.POINTER(u32)]
+                  read.restype = C.c_bool
+                  current = None
+                  for request in sys.stdin:
+                      action, name = request.split()
+                      if name!=current:
+                          raw=(TARGET/(name+'.png')).read_bytes()
+                          _,w,h,_,_=next(row for row in CASES if row[0]==name)
+                          step=(max(w,h)+8191)//8192
+                          shape=((w+step-1)//step,(h+step-1)//step)
+                          data=(C.c_uint8*len(raw)).from_buffer_copy(raw)
+                          out=(C.c_uint8*(4*shape[0]*shape[1]))()
+                          width,height=u32(),u32()
+                          args=(data,len(data),out,len(out),C.byref(width),C.byref(height))
+                          current=name
+                      if action=='check':
+                          C.memset(out,0xA5 if side=='base' else 0x5A,len(out))
+                      start=perf_counter_ns()
+                      ok=read(*args)
+                      duration=perf_counter_ns()-start
+                      assert ok and (width.value,height.value)==shape, (side,name,ok,width.value,height.value,shape)
+                      print(hashlib.sha256(out).hexdigest() if action=='check' else duration,flush=True)
+
+
+          def send(p,action,name):
+              p.stdin.write(f'{action} {name}\n'.encode())
+              p.stdin.flush()
+              reply=p.stdout.readline().decode().strip()
+              assert reply, (action,name,p.poll())
+              return reply
+
+
+          def compare():
+              for case in CASES:
+                  (TARGET/(case[0]+'.png')).write_bytes(make(case))
+              order=list(permutations((0,1,2)))
+              data={k:[] for k,*_ in CASES}
+              verified={}
+              for repeat in range(2):
+                  with ExitStack() as stack:
+                      processes={}
+                      for idx in ([0,1,2] if not repeat else [2,1,0]):
+                          side='head' if idx==1 else 'base'
+                          env=os.environ.copy()
+                          env['LD_LIBRARY_PATH']=os.pathsep.join(filter(None,[str(TARGET/side), env.get('LD_LIBRARY_PATH')]))
+                          p=subprocess.Popen([sys.executable,'-B',str(Path(__file__).resolve()),side],env=env,
+                                             stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+                          processes[idx]=p
+                          stack.callback(p.kill)
+                      for key,*_ in (CASES[::-1] if repeat else CASES):
+                          digests=[send(p,'check',key) for p in processes.values()]
+                          assert len(set(digests))==1 and verified.setdefault(key,digests[0])==digests[0],(key,digests)
+                          for _ in range(2):
+                              for p in processes.values():
+                                  send(p,'time',key)
+                          for n in range(12):
+                              row=[0,0,0]
+                              for idx in order[(n+repeat*3)%6]:
+                                  row[idx]=int(send(processes[idx],'time',key))
+                              data[key].append(row)
+                          print('pixels',key,digests[0],flush=True)
+                      for p in processes.values():
+                          p.stdin.close()
+                          assert p.wait(timeout=30)==0
+              for key,blocks in data.items():
+                  old,new,control=zip(*blocks)
+                  gains=[100*(1-b/a) for a,b in zip(old,new)]
+                  noise=[100*(1-b/a) for a,b in zip(old,control)]
+                  print('samples',key,blocks)
+                  print('result',key,round(median(old)/1e6,3),round(median(new)/1e6,3),
+                        round(median(gains),2),round(median(noise),2),sum(x>0 for x in gains),len(gains))
+
+
+          if __name__=='__main__':
+              if len(sys.argv)==2:
+                  decode_loop(sys.argv[1])
+              else:
+                  compare()
+          PY
+          "$PNG_PYTHON" -B target/read.py
