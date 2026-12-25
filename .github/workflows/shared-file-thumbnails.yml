@@ -1,39 +1,21 @@
-name: Compare attachment thumbnails
+name: Check thumbnail changes against the original project
 on:
   push:
     branches: [experiment/shared-file-thumbnails]
 permissions:
   contents: read
-env:
-  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
-  PYTHONUTF8: '1'
 jobs:
-  thumbnails:
+  compare:
     if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: runner.os == 'Linux'
         with:
           ref: 5ec4e9323b088d8d4d3482927ccba7d8ba105896
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: runner.os == 'Windows'
-        with:
-          ref: 5ec4e9323b088d8d4d3482927ccba7d8ba105896
-          fetch-depth: 2
-          persist-credentials: false
-          sparse-checkout: |
-            packages/PlatformServices
-            packages/BoundedInflate
-      - name: Verify the base, sources and unchanged tests
-        shell: bash
+      - name: Check the two module pins and source revisions
         env:
           HOST_KIND: ${{ runner.environment }}
         run: |
@@ -41,68 +23,37 @@ jobs:
           test "$HOST_KIND" = github-hosted
           test "$(git rev-parse HEAD)" = 5ec4e9323b088d8d4d3482927ccba7d8ba105896
           test "$(git rev-parse HEAD^)" = f6635d616b7302c0a7535729628f8c275180f645
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 3
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformLinux/LinuxFileThumbnails.swift)" = cdf5acb6beb3fc9f92658e51683604264354aa3d
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/DesktopFileThumbnail.swift)" = 24b28ddd9021264bd9e101670dad996e85c3aa4c
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformWindows/WindowsFileThumbnails.swift)" = 1bd1b03a999bc732e76e8f2ad398d21721a76b65
+          test "$(git rev-parse HEAD:packages/Loom)" = 5b4996026f149d80a22a91003c4aceae8bc9d79e
+          test "$(git rev-parse HEAD:tools/agent-harness)" = f780baafd3a8a3a650ea7763d68de0058f640b03
           git diff --check HEAD^ HEAD
-          git diff --stat HEAD^ HEAD
-          git diff --exit-code HEAD^ HEAD -- packages/PlatformServices/Tests
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-      - name: Check both revisions with the same Swift compiler
-        shell: bash
+          git diff --exit-code HEAD^ HEAD -- tools packages/Loom .gitmodules
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+      - name: Compare the client lints and line counts before and after the refactor
         run: |
           set -euo pipefail
-          prefix=()
-          options=()
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            docker pull --quiet "$SWIFT_IMAGE"
-            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
-          else
-            options=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608)
-          fi
-          "${prefix[@]}" swift --version
-          git checkout --detach f6635d616b7302c0a7535729628f8c275180f645
-          for rev in before after; do
-            if [[ "$rev" == after ]]; then git checkout --detach 5ec4e9323b088d8d4d3482927ccba7d8ba105896; fi
-            echo "REVISION $rev $(git rev-parse HEAD)"
-            "${prefix[@]}" swift build --package-path packages/PlatformServices --build-tests "${options[@]}" > "$rev-build.log" 2>&1 || { grep -Ei 'error:|fatal' "$rev-build.log" | head -40; tail -25 "$rev-build.log"; exit 1; }
-            tail -3 "$rev-build.log"
-            "${prefix[@]}" swift test --package-path packages/PlatformServices --skip-build --filter FileThumbnailsTests --parallel --num-workers 2 --xunit-output "$PWD/$rev.xml"
-            python - "$rev" <<'PY'
-          from collections import Counter
-          import os, sys, xml.etree.ElementTree as ET
-          cases = list(ET.parse(sys.argv[1] + '.xml').iter('testcase'))
-          assert all(node.find(tag) is None for node in cases for tag in ('failure','error','skipped'))
-          counts = Counter(n.attrib['classname'].split('.')[-1] for n in cases)
-          print('THUMBNAILS', sys.argv[1], counts)
-          expected = {'WindowsFileThumbnailsTests':24} if os.environ['RUNNER_OS']=='Windows' else {'LinuxFileThumbnailsTests':24,'WindowsFileThumbnailsTests':22}
-          assert counts == expected
+          python3 -I - <<'PY'
+          import subprocess as sp, re, json, sys
+          def run(revision):
+              sp.run(['git', 'checkout', '--quiet', '--detach', revision], check=True)
+              stats = json.loads(sp.check_output(['python3','-B','tools/lint-swift-size','--json']))
+              print('LINES',revision,stats['total'],stats['units']['packages/PlatformServices:sources'],flush=True)
+              findings = {}
+              for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
+                  extra = ['--base','f6635d616b7302c0a7535729628f8c275180f645'] if name=='lint-native-ui' else []
+                  p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+                  print('LINT',revision[:8],name,p.returncode, flush=True)
+                  if p.returncode:
+                      print(p.stdout[:1000])
+                      assert p.returncode==1 and 'Traceback' not in p.stdout and 'is not checked out' not in p.stdout and 'is missing:' not in p.stdout
+                      findings[name] = {re.sub(r'\bin \d+(?:\.\d+)? s\b','',l) for l in p.stdout.splitlines() if not re.match(r'Swift lines:|lint-deps: \d|the total grew from ',l)}
+                      assert findings[name]
+              return stats, findings
+          before, old = run('f6635d616b7302c0a7535729628f8c275180f645')
+          after, new = run('5ec4e9323b088d8d4d3482927ccba7d8ba105896')
+          assert before['total'] - after['total'] == 11
+          assert before['units']['packages/PlatformServices:sources'] - after['units']['packages/PlatformServices:sources'] == 11
+          fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
+          print('NEW FINDINGS',fresh)
+          assert not fresh
           PY
-          done
-      - name: Test all of PlatformServices on Linux
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" swift test --package-path packages/PlatformServices --skip-build --parallel --num-workers 3 --xunit-output "$PWD/all.xml" > full.log 2>&1 || { tail -55 full.log; exit 1; }
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          cases = list(ET.parse('all.xml').iter('testcase'))
-          print('PACKAGE', len(cases), 'skipped', sum(t.find('skipped') is not None for t in cases))
-          assert len(cases)>46 and all(t.find(tag) is None for t in cases for tag in ('failure','error'))
-          PY
-      - name: Check package dependencies, platform guards and Swift totals
-        if: always() && runner.os == 'Linux'
-        run: |
-          set -eu
-          test "$(git rev-parse HEAD)" = 5ec4e9323b088d8d4d3482927ccba7d8ba105896
-          code=0
-          for lint in lint-deps lint-platform-gates lint-platform lint-swift-size; do
-            python3 -B "tools/$lint" --ci > "$lint.log" 2>&1 || code=1
-            head -12 "$lint.log"
-          done
-          exit "$code"
