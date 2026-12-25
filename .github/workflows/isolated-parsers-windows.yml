@@ -1,4 +1,4 @@
-name: Compare direct PNG rows in six process orders
+name: Compare keyed PNG rows in six process orders
 on:
   push:
     branches: [experiment/png-client-reads]
@@ -17,12 +17,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/Loom
-          ref: fe095f752eeb471941e23c769666250371db29b3
+          ref: 94e08873a858c74a445bb2dbe319d6188f42ccf7
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 801d75f1425e77370da535b58a7ef5f6152058e4
+          ref: dbc0023d87faceea8b3af455fb8e8c465827c24d
           path: .client
           persist-credentials: false
           sparse-checkout: packages/ImageDecodeXPC/Sources/LoomMediaNative
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = fe095f752eeb471941e23c769666250371db29b3
+          test "$(git rev-parse HEAD)" = 94e08873a858c74a445bb2dbe319d6188f42ccf7
           test "$(git rev-parse HEAD:Devkit/media/src/large_png.rs)" = 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf
           test "$(git rev-parse HEAD:Devkit/media/Cargo.lock)" = 664e75bc9be731d5cfc30cae046adcf4233563d1
           client=packages/ImageDecodeXPC/Sources/LoomMediaNative
@@ -38,7 +38,7 @@ jobs:
           test "$(git -C .client rev-parse "HEAD:$client/include/LoomMediaNative.h")" = 06a71df37a3523fd9cfabe7bfdde6302c663fccd
           cat >png.patch <<'PATCH'
           diff --git a/Devkit/media/src/large_png.rs b/Devkit/media/src/large_png.rs
-          index 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf..1473cf39603af6728f25432e6ee5dca1b7dac521 100644
+          index 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf..a612f91f5519adcd6e59b354b32312fe05446c06 100644
           --- a/Devkit/media/src/large_png.rs
           +++ b/Devkit/media/src/large_png.rs
           @@ -6,7 +6,7 @@ use std::io::Cursor;
@@ -50,7 +50,7 @@ jobs:
                let header = decoder.read_header_info().ok()?;
                let (width, height) = (header.width, header.height);
                if header.interlaced
-          @@ -23,45 +23,55 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+          @@ -23,45 +23,66 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
                if info.animation_control.is_some() || info.frame_control.is_some() {
                    return None;
                }
@@ -75,6 +75,9 @@ jobs:
                    .and_then(Orientation::from_exif_chunk);
           -    let stride = width as usize * 4;
           -    let rows = (1 << 20) / stride / step as usize * step as usize;
+          +    let keyed = colors.is_none()
+          +        && info.trns.is_some()
+          +        && matches!(info.color_type, ColorType::Grayscale | ColorType::Rgb);
           +    let packed = match channels {
           +        1 | 3 if colors.is_none() => channels,
           +        _ => 4,
@@ -118,17 +121,25 @@ jobs:
           +            1 => still::shrunk::<1>(block, width, step),
           +            3 => still::shrunk::<3>(block, width, step),
           +            _ => {
-          +                premultiply(block);
+          +                if keyed {
+          +                    for pixel in block.as_chunks_mut::<4>().0 {
+          +                        if pixel[3] == 0 {
+          +                            *pixel = [0; 4];
+          +                        }
+          +                    }
+          +                } else {
+          +                    premultiply(block);
+          +                }
           +                still::shrunk::<4>(block, width, step)
           +            }
           +        });
                }
                reader.finish().ok()?;
                if let Some(orientation) = orientation {
-          @@ -76,6 +86,17 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+          @@ -76,6 +97,17 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
                Media::still(size, pixels)
            }
-
+           
           +fn expand<const N: usize>(line: &mut [u8], data: &[u8], color: impl Fn([u8; N]) -> [u8; 4]) {
           +    for (out, &pixel) in line
           +        .as_chunks_mut::<4>()
@@ -143,10 +154,10 @@ jobs:
            #[cfg(test)]
            mod tests {
                use super::*;
-          @@ -161,6 +182,46 @@ mod tests {
+          @@ -161,6 +193,46 @@ mod tests {
                    assert_eq!(&pixels[4..8], [0, 0, 0, 255]);
                }
-
+           
           +    #[test]
           +    fn a_large_rgb_picture_keeps_its_colour_key_across_stripes() {
           +        let (width, height) = (8193, 33);
@@ -206,7 +217,7 @@ jobs:
           for side in base head; do
             if [ "$side" = head ]; then
               (cd ../.. && git apply --whitespace=error png.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
-              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 1473cf39603af6728f25432e6ee5dca1b7dac521
+              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = a612f91f5519adcd6e59b354b32312fe05446c06
             fi
             echo "$side $(git hash-object src/large_png.rs)"
             mkdir -p "target/$side"
@@ -251,13 +262,14 @@ jobs:
           import sys
           from time import perf_counter_ns
           import zlib
-
+          
           TARGET = Path('target').resolve()
           CASES = [
               ('rgb',8193,257,2,8),('gray',8193,257,0,8),
               ('rgb16',8193,131,2,16),('gray16',8193,131,0,16),
               ('tall-rgb',1080,10001,2,8),('tall-gray',1080,10001,0,8),
               ('rgba',8193,257,6,8),('gray-alpha',8193,257,4,8),
+              ('dense-rgb-key',8193,131,2,8),('dense-gray-key',8193,131,0,8),('icc-gray-key',8193,71,0,8),
               ('rgb-key',8193,257,2,8),('gray-key',8193,257,0,8),
               ('palette',16401,43,3,8),('palette-key',16401,43,3,8),
               ('small',640,480,2,8),('step4',47,24581,2,8),
@@ -266,16 +278,16 @@ jobs:
               ('tall-palette-key',137,9293,3,8),('rgb-p3',8193,71,2,8),
               ('gray-icc',8193,71,0,8),('rgba-p3',8193,71,6,8),
           ]
-
+          
           # iCCP payloads generated with moxcms new_display_p3 and new_gray_with_gamma(1.0).
           DISPLAY_P3 = b64decode('cHJvZmlsZQAAeJylkT1LA0EQht+NQmI+ClEEJcWBCBYWhwcWwiHEA8EqxA+MVpfNXTxIzuMuIVj7Byws/AdaiTZCsLRRbATFX6CNhYhB23X2VrhG0zgw7MPsO+w7s0BqExTDOtDy22FlpaRtVbe19CvymEQGOnI2jwIMjK9rMHk+TA/W/Rq5kB4EWIZ4vKG4KLmmWJfMd+06sUU8F65XlomlJ62h+FByTfG55G47aBPfx70eJy17Js7XnYgTvxPrPAhJk9KIF+TMys7BI2D2hBBXSW31FrgwgWwvqc0uAqNZ4OYuco15VXuZASxDiKczIZb6YJenwIhD+SnEWxcsfRTYoR1LhyhTrgt8nACFKjBGXrM7/71P/PXN+E/YxLGanxZdYGg1O/xn7/I27/gba3JHlEVY8BAhQBM29qGhDOMP/VSsL6ODGqk9cFJb2EOLOj3437E4ZPE=')
           GRAY = b64decode('cHJvZmlsZQAAeJxjYGC0YAACFgcGhty8kiL3IMfIiMgoBfZXDDwMkgwcDAYM3InJxQUMeMG3wwyMIPqyMn51WAFLckZiCpDeAsQ62SFBzkD6ARDzlZcUlADpd0AsklxQBGQzMgHZZsVpxkYQrU9VGRhcjP//v7bu/3/7zwyM21YwMHCmAvHX///flTMwsk9JLi0qg9rDyMgA8hmE89kW7GJGsRm5OaXJMBVAzJOaFxoMpKWAWIYhgKGUIYkhhyGTIZlBgcGFIZ8hlyERyMsDABVkMRQ=')
-
-
+          
+          
           def chunk(kind, value):
               return struct.pack('>I',len(value))+kind+value+struct.pack('>I',zlib.crc32(kind+value))
-
-
+          
+          
           def make(case):
               key,w,h,model,bits = case
               channels = {0:1,2:3,3:1,4:2,6:4}[model]
@@ -283,21 +295,24 @@ jobs:
               prefix = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,bits,model,0,0,0))
               if key.endswith('-p3'):
                   prefix+=chunk(b'iCCP',DISPLAY_P3)
-              if key=='gray-icc':
+              if key in ('gray-icc','icc-gray-key'):
                   prefix+=chunk(b'iCCP',GRAY)
               if model==3:
                   prefix+=chunk(b'PLTE',bytes((i*19+37)%256 for i in range(768)))
-              colored=key=='tall-rgb-key'
+              colored=key in ('tall-rgb-key','dense-rgb-key')
+              gray_key=key in ('dense-gray-key','icc-gray-key')
               if colored:
                   prefix+=chunk(b'tRNS',struct.pack('>HHH',200,40,16))
+              elif gray_key:
+                  prefix+=chunk(b'tRNS',struct.pack('>H',170))
               elif key.endswith('-key'):
                   prefix+=chunk(b'tRNS',bytes(2*channels) if model!=3 else bytes([0,127,255]))
               rows = []
               for i in range(31):
                   buf = bytearray()
                   for x in range(w):
-                      if (x+3*i)%19==0:
-                          buf.extend(bytes([200,40,16]) if colored else bytes(stride))
+                      if (x+3*i)%(2 if key.startswith('dense-') else 19)==0:
+                          buf.extend(bytes([200,40,16]) if colored else bytes([170]) if gray_key else bytes(stride))
                       elif x%83<70:
                           buf.extend(bytes(((x//83)*17+q*31+i*43)%256 for q in range(stride)))
                       else:
@@ -308,8 +323,8 @@ jobs:
               data = prefix+chunk(b'IDAT',binary)+chunk(b'IEND',b'')
               assert w*h//256<=len(data)
               return data
-
-
+          
+          
           def decode_loop(side):
               path = TARGET / side
               with ExitStack() as stack:
@@ -340,16 +355,16 @@ jobs:
                       duration=perf_counter_ns()-start
                       assert ok and (width.value,height.value)==shape, (side,name,ok,width.value,height.value,shape)
                       print(hashlib.sha256(out).hexdigest() if action=='check' else duration,flush=True)
-
-
+          
+          
           def send(p,action,name):
               p.stdin.write(f'{action} {name}\n'.encode())
               p.stdin.flush()
               reply=p.stdout.readline().decode().strip()
               assert reply, (action,name,p.poll())
               return reply
-
-
+          
+          
           def compare():
               for case in CASES:
                   (TARGET/(case[0]+'.png')).write_bytes(make(case))
@@ -391,8 +406,8 @@ jobs:
                   print('samples',key,blocks)
                   print('result',key,round(median(old)/1e6,3),round(median(new)/1e6,3),
                         round(median(gains),2),round(median(noise),2),sum(x>0 for x in gains),len(gains))
-
-
+          
+          
           if __name__=='__main__':
               if len(sys.argv)==2:
                   decode_loop(sys.argv[1])
