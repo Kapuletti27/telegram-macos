@@ -1,0 +1,623 @@
+name: Check memory of idle host pictures in the Linux desktop
+on:
+  push:
+    branches: [experiment/idle-photos]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 230
+    env:
+      LOOM_HOST_AVX2: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_TERM_COLOR: never
+      LOOM_SWIFT_FLAGS: '-j 3'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 56fd92cda319c388543d26929fa9dfe3d5780781
+          persist-credentials: false
+      - name: Verify the patch and install the Linux desktop prerequisites
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 56fd92cda319c388543d26929fa9dfe3d5780781
+          test "$(git rev-parse HEAD:tools/arena/arena)" = ade4f50abc2d09fa1444bd986874254d198a4e97
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/BenchPictures.swift)" = d7d4646dbe82d04768b03eb1489d0328a769e816
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Bench.swift)" = af99ca1215757a693b316007b0d8c5861fa96269
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/MediaScenarios.swift)" = 83a8356b547d9aad4858c8471b255a50129760fe
+          cat >"$RUNNER_TEMP/host.patch" <<'PATCH'
+          diff --git a/Devkit/gpui/src/desktop/media/hosted.rs b/Devkit/gpui/src/desktop/media/hosted.rs
+          --- a/Devkit/gpui/src/desktop/media/hosted.rs
+          +++ b/Devkit/gpui/src/desktop/media/hosted.rs
+          @@ -1,10 +1,41 @@
+          -use super::{Media, Pixmap, STORE, swap_red_blue};
+          +use super::{Media, Pixmap, STORE, StillImages, panes, swap_red_blue};
+          +use gpui::RenderImage;
+           use safer_ffi::{prelude::*, slice};
+          +use std::sync::Arc;
+           
+           pub const HANDLE: u64 = u64::MAX;
+           pub const MAX_SIDE: u32 = 2048;
+           pub const MAX_PAGE_SIDE: u32 = 8192;
+           const SHARED_MIN_BYTES: usize = 4096;
+          +const PACK_AFTER: u32 = 8;
+          +
+          +impl Media {
+          +    pub(super) fn idle_picture(&self) -> Option<&Arc<RenderImage>> {
+          +        if self.handle != HANDLE || self.tick != 1 || self.idle < PACK_AFTER || self.painted
+          +            || !self.prepared.is_empty() || self.reducing || self.reduced.is_some()
+          +            || self.softens || !self.soft.is_empty() || self.texture.is_some()
+          +        {
+          +            return None;
+          +        }
+          +        let bytes = crate::budget::pixmap_bytes(self.size.0, self.size.1);
+          +        if !(crate::budget::WHOLE_PICTURE_BYTES..=crate::budget::CLOSED_PICTURES_BUDGET).contains(&bytes)
+          +            || self.panes.iter().any(|&pane| pane != panes::current() && panes::is_open(pane))
+          +        {
+          +            return None;
+          +        }
+          +        let image = &self.pixels.as_ref()?.image;
+          +        (Arc::strong_count(image) == 1).then_some(image)
+          +    }
+          +
+          +    pub(super) fn picture(&mut self, still_images: &mut StillImages) -> Option<&Pixmap> {
+          +        if let Some(packed) = &self.packed {
+          +            let pixels = Pixmap::from_bgra(self.size.0, self.size.1, packed.unpack())?;
+          +            self.pixels = Some(still_images.intern(pixels));
+          +            self.packed = None;
+          +        }
+          +        self.pixels.as_ref()
+          +    }
+          +}
+           
+           fn hosted(items: &mut [Media], id: u32) -> Option<&mut Media> {
+               items.get_mut(id.wrapping_sub(1) as usize).filter(|media| media.handle == HANDLE)
+          @@ -59,10 +90,16 @@
+                   let Some(ticket) = s.last_ticket.checked_add(1) else { return false };
+                   let shares = media.tick == 0 && bgra.len() > SHARED_MIN_BYTES;
+                   let Some(pixels) = Pixmap::from_bgra(width, height, bgra) else { return false };
+          +        if media.size != (width, height) {
+          +            media.packed = None;
+          +        } else if media.packed.is_some() && media.picture(&mut s.still_images).is_none() {
+          +            return false;
+          +        }
+                   s.last_ticket = ticket;
+                   media.host_ticket = ticket;
+                   media.size = (width, height);
+                   media.replace_pixels(if shares { s.still_images.intern(pixels) } else { pixels });
+          +        media.idle = 0;
+                   media.tick += 1;
+                   media.stamp = super::next_stamp();
+                   media.reduced = None;
+          @@ -173,6 +210,116 @@
+                       let second_image = &store.items[second as usize - 1].pixels.as_ref().unwrap().image;
+                       std::sync::Arc::ptr_eq(first_image, second_image)
+                   })
+          +    }
+          +
+          +    fn wait_for_packing(id: u32) {
+          +        super::super::tests::wait_until(|| STORE.with_borrow_mut(|s| {
+          +            super::super::retire_idle(s);
+          +            s.items[id as usize - 1].packed.is_some()
+          +        }));
+          +    }
+          +
+          +    #[test]
+          +    fn an_idle_host_picture_reopens_exactly_and_keeps_its_content_stamp() {
+          +        use super::super::{cpu_bytes, loom_image_read, loom_image_stamp, retire_idle};
+          +        let _guard = exclusive();
+          +        reset();
+          +        let id = loom_image_create();
+          +        let mut data = [15, 50, 80, 128].repeat(256 * 256);
+          +        data[..2048].fill(0);
+          +        data[8192..8196].copy_from_slice(&[12, 24, 36, 255]);
+          +        assert!(push(id, 256, 256, &data));
+          +        let stamp = loom_image_stamp(id);
+          +        wait_for_packing(id);
+          +        assert!(cpu_bytes() < data.len() / 2);
+          +        assert_eq!((loom_image_state(id), loom_image_width(id), loom_image_height(id)), (1, 256, 256));
+          +        let mut out = vec![0; data.len()];
+          +        assert!(loom_image_read(id, out.as_mut_slice().into()));
+          +        assert_eq!(out, swap_red_blue(&data));
+          +        assert_eq!(loom_image_stamp(id), stamp);
+          +        for _ in 0..PACK_AFTER + 1 {
+          +            STORE.with_borrow_mut(retire_idle);
+          +        }
+          +        assert_eq!(cpu_bytes(), data.len());
+          +        loom_image_close(id);
+          +        assert_eq!(cpu_bytes(), 0);
+          +        reset();
+          +    }
+          +
+          +    #[test]
+          +    fn a_restored_photo_shares_its_pixels_with_a_new_copy() {
+          +        use super::super::still::loom_image_visible;
+          +        let _guard = exclusive();
+          +        reset();
+          +        let data = [12, 18, 25, 128].repeat(256 * 256);
+          +        let first = loom_image_create();
+          +        assert!(push(first, 256, 256, &data));
+          +        wait_for_packing(first);
+          +        let second = loom_image_create();
+          +        assert!(push(second, 256, 256, &data));
+          +        assert!(loom_image_visible(first));
+          +        assert!(shares_pixels(first, second));
+          +        loom_image_close(second);
+          +        assert_eq!(shown(first).unwrap(), swap_red_blue(&data));
+          +        loom_image_close(first);
+          +        reset();
+          +    }
+          +
+          +    #[test]
+          +    fn replacing_packed_pixels_compares_the_original_and_discards_the_old_picture() {
+          +        use super::super::{loom_image_stamp, still};
+          +        let _guard = exclusive();
+          +        reset();
+          +        let data = [10, 20, 30, 255].repeat(256 * 256);
+          +        for same in [true, false] {
+          +            let id = loom_image_create();
+          +            assert!(push(id, 256, 256, &data));
+          +            let stamp = loom_image_stamp(id);
+          +            wait_for_packing(id);
+          +            if same {
+          +                assert!(push(id, 256, 256, &data));
+          +                assert_eq!(loom_image_stamp(id), stamp);
+          +            } else {
+          +                assert!(push(id, 1, 1, &[30, 40, 50, 255]));
+          +                assert_ne!(loom_image_stamp(id), stamp);
+          +                assert_eq!(still(id).unwrap().as_bytes(0).unwrap(), [50, 40, 30, 255]);
+          +            }
+          +            loom_image_close(id);
+          +        }
+          +        reset();
+          +    }
+          +
+          +    #[test]
+          +    fn shared_pixels_and_an_old_packing_job_cannot_replace_a_live_picture() {
+          +        use super::super::{Done, PackedPixels, apply};
+          +        use std::sync::Arc;
+          +        let _guard = exclusive();
+          +        reset();
+          +        let id = loom_image_create();
+          +        let other = loom_image_create();
+          +        let data = [4, 5, 6, 255].repeat(256 * 256);
+          +        assert!(push(id, 256, 256, &data));
+          +        assert!(push(other, 256, 256, &data));
+          +        let stale = STORE.with_borrow_mut(|s| {
+          +            let media = &mut s.items[0];
+          +            media.idle = PACK_AFTER;
+          +            assert!(media.idle_picture().is_none());
+          +            let pixels = media.pixels.as_ref().unwrap();
+          +            let packed = PackedPixels::new(pixels.bytes()).unwrap();
+          +            Done::Packed(media.request(s.generation, 0), Arc::downgrade(&pixels.image), Box::new(packed))
+          +        });
+          +        loom_image_close(id);
+          +        assert_eq!(loom_image_create(), id);
+          +        assert!(push(id, 256, 256, &data));
+          +        assert!(shares_pixels(id, other));
+          +        loom_image_close(other);
+          +        STORE.with_borrow_mut(|s| {
+          +            s.items[0].idle = PACK_AFTER;
+          +            assert!(s.items[0].idle_picture().is_some());
+          +        });
+          +        drop(apply(vec![stale]));
+          +        assert_eq!(shown(id).unwrap(), swap_red_blue(&data));
+          +        reset();
+               }
+           
+               #[test]
+          diff --git a/Devkit/gpui/src/desktop/media/pattern.rs b/Devkit/gpui/src/desktop/media/pattern.rs
+          --- a/Devkit/gpui/src/desktop/media/pattern.rs
+          +++ b/Devkit/gpui/src/desktop/media/pattern.rs
+          @@ -84,6 +84,9 @@
+                   media.read_larger(s.generation, index, u32::MAX);
+                   media.painted = true;
+                   media.idle = 0;
+          +        if media.packed.is_some() {
+          +            media.picture(&mut s.still_images)?;
+          +        }
+                   let picture = media.texture()?;
+                   Some((media.texture.as_ref()?.id, picture))
+               });
+          diff --git a/Devkit/gpui/src/desktop/media/soft.rs b/Devkit/gpui/src/desktop/media/soft.rs
+          --- a/Devkit/gpui/src/desktop/media/soft.rs
+          +++ b/Devkit/gpui/src/desktop/media/soft.rs
+          @@ -117,6 +117,9 @@
+               let soft = STORE.with_borrow_mut(|s| {
+                   let index = id.wrapping_sub(1);
+                   let media = s.items.get_mut(index as usize)?;
+          +        if media.packed.is_some() {
+          +            media.picture(&mut s.still_images)?;
+          +        }
+                   if media.handle == 0 && media.pixels.is_none() {
+                       media.expects = [f32::INFINITY; 2];
+                       return None;
+          diff --git a/Devkit/gpui/src/desktop/media/still.rs b/Devkit/gpui/src/desktop/media/still.rs
+          --- a/Devkit/gpui/src/desktop/media/still.rs
+          +++ b/Devkit/gpui/src/desktop/media/still.rs
+          @@ -41,8 +41,8 @@
+                       media.read_larger(s.generation, index, u32::MAX);
+                       return media.wanted.is_none() && media.pixels.as_ref().is_some_and(|pixels| copy_enlarged(pixels, media.size, &mut bgra));
+                   }
+          -        if let Some(pixels) = &media.pixels
+          -            && !media.is_coarse()
+          +        if !media.is_coarse()
+          +            && let Some(pixels) = media.picture(&mut s.still_images)
+                   {
+                       return copy_premultiplied(pixels, &mut bgra);
+                   }
+          @@ -58,8 +58,9 @@
+           
+           #[ffi_export]
+           pub fn loom_image_visible(id: u32) -> bool {
+          -    STORE.with_borrow(|s| {
+          -        let pixels = s.items.get(id.wrapping_sub(1) as usize).and_then(|media| media.pixels.as_ref());
+          +    STORE.with_borrow_mut(|s| {
+          +        let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return false };
+          +        let pixels = media.picture(&mut s.still_images);
+                   pixels.is_some_and(|pixels| pixels.bytes().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0))
+               })
+           }
+          diff --git a/Devkit/gpui/src/desktop/media.rs b/Devkit/gpui/src/desktop/media.rs
+          --- a/Devkit/gpui/src/desktop/media.rs
+          +++ b/Devkit/gpui/src/desktop/media.rs
+          @@ -2,6 +2,7 @@
+           use crate::budget::CLOSED_PICTURES_BUDGET;
+           use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+           use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
+          +use loom_media::PackedPixels;
+           use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_starts, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_png_path, loom_media_take_still, loom_media_width};
+           use safer_ffi::prelude::*;
+           use std::{
+          @@ -177,6 +178,7 @@
+               Larger(Request, String, FileStamp, (u32, u32), u32, bool),
+               Fit(Request, Weak<RenderImage>, (u32, u32), u32),
+               Reduce(Request, Weak<RenderImage>, (u32, u32)),
+          +    Pack(Request, Weak<RenderImage>),
+           }
+           
+           impl Job {
+          @@ -191,12 +193,13 @@
+               Larger(Request, u32, Option<Decoded>),
+               Fitted(Request, Option<Decoded>),
+               Reduced(Request, Weak<RenderImage>, Option<Pixmap>),
+          +    Packed(Request, Weak<RenderImage>, Box<PackedPixels>),
+           }
+           
+           struct Pool {
+               opens: Mutex<Sender<Job>>,
+               frames: [Mutex<Sender<Job>>; WORKERS],
+          -    done: Mutex<(usize, Vec<Done>)>,
+          +    done: Mutex<(usize, Vec<Done>, bool)>,
+               changed: Condvar,
+               notify: Mutex<Option<UnboundedSender<()>>>,
+           }
+          @@ -229,6 +232,7 @@
+           
+           fn work(mut next: impl FnMut() -> Option<Job>) {
+               while let Some(job) = next() {
+          +        let packing = matches!(&job, Job::Pack(..));
+                   let mut done = match job {
+                       Job::Open(request, input) => {
+                           if request.generation == GENERATION.load(Ordering::Acquire) {
+          @@ -250,15 +254,22 @@
+                               .map(|image| Done::Reduced(request, source, reduced(&image, size)))
+                       }
+                       Job::Reduce(..) => None,
+          +            Job::Pack(request, source) if request.generation == GENERATION.load(Ordering::Acquire) => {
+          +                source.upgrade().and_then(|image| {
+          +                    let frame = PackedPixels::new(image.as_bytes(0)?)?;
+          +                    Some(Done::Packed(request, source, Box::new(frame)))
+          +                })
+          +            }
+          +            Job::Pack(..) => None,
+                   };
+                   let mut stale_handle = 0;
+                   if let Ok(mut state) = POOL.done.lock() {
+          -            state.0 -= 1;
+          +            if packing { state.2 = false; } else { state.0 -= 1; }
+                       if let Some(result) = done.take() {
+                           let current = GENERATION.load(Ordering::Acquire);
+                           match result {
+                               Done::Opened(request, handle, _) if request.generation != current => stale_handle = handle,
+          -                    Done::Frame(request, ..) | Done::Larger(request, ..) | Done::Fitted(request, _) | Done::Reduced(request, ..) if request.generation != current => {}
+          +                    Done::Frame(request, ..) | Done::Larger(request, ..) | Done::Fitted(request, _) | Done::Reduced(request, ..) | Done::Packed(request, ..) if request.generation != current => {}
+                               result => state.1.push(result),
+                           }
+                       }
+          @@ -267,7 +278,7 @@
+                       loom_media_close(stale_handle);
+                   }
+                   POOL.changed.notify_all();
+          -        if let Ok(notify) = POOL.notify.lock()
+          +        if !packing && let Ok(notify) = POOL.notify.lock()
+                       && let Some(notify) = notify.as_ref()
+                   {
+                       let _ = notify.unbounded_send(());
+          @@ -308,11 +319,11 @@
+           
+           fn submit(job: Job) {
+               if let Ok(mut state) = POOL.done.lock() {
+          -        state.0 += 1;
+          +        if matches!(&job, Job::Pack(..)) { state.2 = true; } else { state.0 += 1; }
+               }
+               let jobs = match &job {
+                   Job::Open(..) | Job::Larger(..) => &POOL.opens,
+          -        Job::Frame(request, ..) | Job::Fit(request, ..) | Job::Reduce(request, ..) => &POOL.frames[request.id as usize % WORKERS],
+          +        Job::Frame(request, ..) | Job::Fit(request, ..) | Job::Reduce(request, ..) | Job::Pack(request, ..) => &POOL.frames[request.id as usize % WORKERS],
+               };
+               if jobs.lock().is_ok_and(|jobs| jobs.send(job).is_err()) {
+                   FAILED.store(true, Ordering::Relaxed);
+          @@ -330,7 +341,7 @@
+           #[cfg(feature = "capture")]
+           pub fn wait() -> bool {
+               let Ok(state) = POOL.done.lock() else { return false };
+          -    let busy = state.0 > 0 || !state.1.is_empty();
+          +    let busy = state.0 > 0 || state.1.iter().any(|done| !matches!(done, Done::Packed(..)));
+               if FAILED.load(Ordering::Relaxed) || !busy {
+                   return false;
+               }
+          @@ -365,6 +376,8 @@
+               wanted: Option<i64>,
+               tick: i64,
+               pixels: Option<Pixmap>,
+          +    packed: Option<Box<PackedPixels>>,
+          +    tried_packing: bool,
+               prepared: HashMap<u32, Arc<RenderImage>>,
+               used: HashSet<u32>,
+               painted: bool,
+          @@ -411,6 +424,9 @@
+               }
+           
+               fn bytes(&self) -> usize {
+          +        if let Some(packed) = &self.packed {
+          +            return packed.bytes();
+          +        }
+                   let reduced = self.reduced.as_ref().map_or(0, |pixels| pixels.bytes().len());
+                   let frames = match &self.pixels {
+                       Some(pixels) if self.frames == 1 => pixels.bytes().len(),
+          @@ -639,7 +655,9 @@
+           pub fn cpu_bytes() -> usize {
+               STORE.with_borrow(|s| {
+                   s.items.iter().fold(0, |sum, media| {
+          -            let Some(pixmap) = &media.pixels else { return sum };
+          +            let Some(pixmap) = &media.pixels else {
+          +                return sum + media.packed.as_ref().map_or(0, |frame| frame.bytes());
+          +            };
+                       let copies = media.prepared.values().filter(|image| {
+                           !Arc::ptr_eq(&pixmap.image, image)
+                       }).count();
+          @@ -681,7 +699,10 @@
+           }
+           
+           pub fn still(id: u32) -> Option<Arc<RenderImage>> {
+          -    STORE.with_borrow(|s| prepare(s.items.get(id.wrapping_sub(1) as usize)?.pixels.as_ref()?, 0))
+          +    STORE.with_borrow_mut(|s| {
+          +        let media = s.items.get_mut(id.wrapping_sub(1) as usize)?;
+          +        prepare(media.picture(&mut s.still_images)?, 0)
+          +    })
+           }
+           
+           pub fn retire(image: Arc<RenderImage>) {
+          @@ -718,6 +739,16 @@
+                               media.size = (loom_media_width(handle), loom_media_height(handle));
+                               media.extent.scales = loom_media_scales(handle);
+                               media.idle = 0;
+          +                }
+          +                Done::Packed(request, source, packed) => {
+          +                    if request.generation == s.generation
+          +                        && let Some(media) = s.items.get_mut(request.id as usize)
+          +                        && media.request_ticket() == request.ticket
+          +                        && media.idle_picture().is_some_and(|image| source.ptr_eq(&Arc::downgrade(image)))
+          +                    {
+          +                        media.packed = Some(packed);
+          +                        media.pixels = None;
+          +                    }
+                           }
+                           Done::Reduced(request, source, reduced) => {
+                               if request.generation == s.generation
+          @@ -773,6 +804,7 @@
+           }
+           
+           fn retire_idle(store: &mut Store) {
+          +    let mut packing = false;
+               for (index, media) in store.items.iter_mut().enumerate() {
+                   if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
+                       continue;
+          @@ -796,6 +828,13 @@
+                       }
+                       if media.idle > 1 {
+                           media.read_unseen(store.generation, index as u32);
+          +            }
+          +            if !packing && !media.tried_packing && let Some(image) = media.idle_picture() {
+          +                packing = true;
+          +                if POOL.done.lock().is_ok_and(|state| state.0 == 0 && !state.2) {
+          +                    submit(Job::Pack(media.request(store.generation, index as u32), Arc::downgrade(image)));
+          +                    media.tried_packing = true;
+          +                }
+                       }
+                   }
+                   media.used.clear();
+          @@ -1059,7 +1098,7 @@
+                   if let Some(image) = media.prepared.get(&tint) {
+                       return Some(image.clone());
+                   }
+          -        let pixels = media.pixels.as_ref()?;
+          +        let pixels = media.picture(&mut s.still_images)?;
+                   let image = prepare(pixels, tint)?;
+                   if media.prepared.len() >= crate::budget::PREPARED_COPY_CAP {
+                       let neutral = media.prepared.remove(&0);
+          @@ -1081,6 +1120,9 @@
+               STORE.with_borrow_mut(|s| {
+                   let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return 0 };
+                   if media.softens || media.texture.is_some() || media.prepared.len() > 1 {
+          +            return 0;
+          +        }
+          +        if media.packed.is_some() && media.picture(&mut s.still_images).is_none() {
+                       return 0;
+                   }
+                   media.painted = true;
+          diff --git a/Devkit/media/src/lib.rs b/Devkit/media/src/lib.rs
+          --- a/Devkit/media/src/lib.rs
+          +++ b/Devkit/media/src/lib.rs
+          @@ -50,8 +50,48 @@
+           const SECOND: u64 = 1_000_000;
+           const MAX_DURATION: u64 = 300 * SECOND;
+           
+          +pub struct PackedPixels {
+          +    frame: frames::Alone,
+          +    length: usize,
+          +}
+          +
+          +impl PackedPixels {
+          +    pub fn new(pixels: &[u8]) -> Option<Self> {
+          +        let length = pixels.len();
+          +        if !length.is_multiple_of(4) || length > MAX_PIXELS * 4 {
+          +            return None;
+          +        }
+          +        let words = pixels.as_chunks::<4>().0;
+          +        let mut sample = words.windows(3).step_by((words.len() / 64).max(1));
+          +        if !sample.any(|run| run[0] == run[1] && run[1] == run[2]) {
+          +            return None;
+          +        }
+          +        let frame = frames::Alone::new(pixels)?;
+          +        (frame.bytes() <= length / 4 * 3).then_some(Self { frame, length })
+          +    }
+          +
+          +    pub fn bytes(&self) -> usize {
+          +        self.frame.bytes()
+          +    }
+          +
+          +    pub fn unpack(&self) -> Vec<u8> {
+          +        let mut pixels = vec![0; self.length];
+          +        self.frame.render(&mut pixels);
+          +        pixels
+          +    }
+          +}
+          +
+           fn shown_for(delay: u64) -> u64 {
+               if delay < 11_000 { 100_000 } else { delay }
+          +}
+          +
+          +#[test]
+          +fn packed_pixels_skip_noise_and_incomplete_words() {
+          +    assert!(PackedPixels::new(&[0; 63]).is_none());
+          +    let mut noise = (0..65536u32).flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+          +    assert!(PackedPixels::new(&noise).is_none());
+          +    noise[..32].fill(0);
+          +    assert!(PackedPixels::new(&noise).is_none());
+           }
+           
+           fn read_bounded(input: impl Read, limit: usize) -> Option<Vec<u8>> {
+          PATCH
+          echo "fc805dca86abf3e371df58f94ac87f631e948c7da6187a7c942efa5f73a58862  $RUNNER_TEMP/host.patch" | sha256sum --check -
+          git apply --check --whitespace=error "$RUNNER_TEMP/host.patch"
+          bash scripts/unsafe-diff.sh - < "$RUNNER_TEMP/host.patch"
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD
+          df -h .
+          sudo apt-get update
+          sudo apt-get install -y gdb dbus-x11 xauth libvulkan1 python3-pil ffmpeg imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9
+        with:
+          swift-version: '6.2.3'
+      - name: Package the original desktop in Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc -V
+          cargo -V
+          bash Devkit/desktop/package.sh
+          mkdir -p "$RUNNER_TEMP/base/Devkit/desktop/dist"
+          cp -a Devkit/desktop/dist/LoomDesktop "$RUNNER_TEMP/base/Devkit/desktop/dist/"
+          df -h .
+      - name: Apply only the media changes and package the candidate in Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --whitespace=error "$RUNNER_TEMP/host.patch"
+          git diff --check
+          git diff --stat
+          git diff --exit-code -- Benchmarks tools Devkit/desktop
+          test "$(git hash-object --no-filters Devkit/gpui/src/desktop/media/hosted.rs)" = 0590e926fcfeedc2bd9c0ef344d70a4db6f07e67
+          test "$(git hash-object --no-filters Devkit/gpui/src/desktop/media/pattern.rs)" = 1df4cfbf79249d06b2b109d16100c4634acc7ba6
+          test "$(git hash-object --no-filters Devkit/gpui/src/desktop/media/soft.rs)" = 0cd2cf2c59dec7dd9464a75b5adf6fc2c19b4e4c
+          test "$(git hash-object --no-filters Devkit/gpui/src/desktop/media/still.rs)" = 0222a4e3b72e6206bbe4e463d029001594bc36a0
+          test "$(git hash-object --no-filters Devkit/gpui/src/desktop/media.rs)" = ffb93deca9601c28470f2778ff395543c2e88ab8
+          test "$(git hash-object --no-filters Devkit/media/src/lib.rs)" = f22bd65429ed756ea4d82683f67121e29cf1fcc4
+          bash Devkit/desktop/package.sh
+          sha256sum "$RUNNER_TEMP/base/Devkit/desktop/dist/LoomDesktop/libloom_gpui.so" Devkit/desktop/dist/LoomDesktop/libloom_gpui.so
+          ! cmp -s "$RUNNER_TEMP/base/Devkit/desktop/dist/LoomDesktop/libloom_gpui.so" Devkit/desktop/dist/LoomDesktop/libloom_gpui.so
+          df -h .
+      - name: Check media and hosted images in Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd Devkit/media && cargo test --release --locked -- --test-threads=1)
+          (cd Devkit/gpui && cargo test --release --locked --features capture --lib desktop::media:: -- --test-threads=1)
+          df -h .
+      - name: Compare day and night and check photo delivery under X11
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset WAYLAND_DISPLAY LOOM_DESKTOP
+          xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- bash -euo pipefail <<'CHECK'
+          for side in base head; do
+            if [ "$side" = base ]; then root="$RUNNER_TEMP/base"; else root="$GITHUB_WORKSPACE"; fi
+            (
+              cd "$root/Devkit/desktop/dist/LoomDesktop"
+              for theme in Day Night; do
+                ./LoomDesktop demo/welcome.loom --size 480x700 --theme "$theme" --scale 1 --shot "$RUNNER_TEMP/$side-$theme.png"
+              done
+              timeout 180 gdb -nx -batch -ex 'set breakpoint pending on' -ex 'set $_hit_bpnum = 0' -ex 'break loom_image_paint' -ex run -ex 'quit $_hit_bpnum != 1' --args ./LoomDesktop --bench media-grid-fling --frames 12 --json /dev/null > "$RUNNER_TEMP/$side-gdb.log" 2>&1 || { tail -40 "$RUNNER_TEMP/$side-gdb.log"; exit 1; }
+              grep -E 'hit Breakpoint .*loom_image_paint|Breakpoint [0-9]+, .*loom_image_paint' "$RUNNER_TEMP/$side-gdb.log" || tail -8 "$RUNNER_TEMP/$side-gdb.log"
+            )
+          done
+          /usr/bin/python3 - <<'END'
+          import hashlib, os
+          from pathlib import Path
+          from PIL import Image
+          for theme in ['Day','Night']:
+              def pixels(side):
+                  im = Image.open(Path(os.environ['RUNNER_TEMP'], f'{side}-{theme}.png')).convert('RGBA')
+                  assert im.size == (480,700) and im.getcolors(32) is None
+                  return im.tobytes()
+              a,b = pixels('base'), pixels('head')
+              assert a == b
+              print('PIXELS',theme,len(a)//4,hashlib.sha256(a).hexdigest())
+          END
+          CHECK
+      - name: Run the unmodified Arena comparison on the viewer and grid
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset WAYLAND_DISPLAY LOOM_DESKTOP
+          xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- bash -euo pipefail <<'DUEL'
+          for scene in media-viewer-morph media-grid-zoom; do
+            echo "COMPARING $scene"
+            report="$RUNNER_TEMP/$scene"
+            python3 -B tools/arena/arena duel --backend desktop --base "$RUNNER_TEMP/base" --head "$GITHUB_WORKSPACE" --runs 3 --keep "$report" --json "$report.json" "$scene"
+            python3 - "$report" "$scene" <<'END'
+          import sys,json,pathlib
+          folder=pathlib.Path(sys.argv[1])
+          name=sys.argv[2]
+          for side in ['base','head']:
+              report=json.loads((folder/(side+'.json')).read_text())
+              assert report['platform']=='linux-x11',report['platform']
+              row=report['benches'][name]
+              print('ARENA',side,name,json.dumps(row,sort_keys=True))
+              assert not row.get('failed') and {'time','memory'} <= row['tracks'].keys()
+          verdict=json.loads(folder.with_suffix('.json').read_text())
+          print('VERDICT',name,json.dumps(verdict,sort_keys=True))
+          END
+          done
+          DUEL
