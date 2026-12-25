@@ -1,0 +1,108 @@
+name: Compare attachment thumbnails
+on:
+  push:
+    branches: [experiment/shared-file-thumbnails]
+permissions:
+  contents: read
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  PYTHONUTF8: '1'
+jobs:
+  thumbnails:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os == 'Linux'
+        with:
+          ref: 5ec4e9323b088d8d4d3482927ccba7d8ba105896
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os == 'Windows'
+        with:
+          ref: 5ec4e9323b088d8d4d3482927ccba7d8ba105896
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/BoundedInflate
+      - name: Verify the base, sources and unchanged tests
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 5ec4e9323b088d8d4d3482927ccba7d8ba105896
+          test "$(git rev-parse HEAD^)" = f6635d616b7302c0a7535729628f8c275180f645
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 3
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformLinux/LinuxFileThumbnails.swift)" = cdf5acb6beb3fc9f92658e51683604264354aa3d
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/DesktopFileThumbnail.swift)" = 24b28ddd9021264bd9e101670dad996e85c3aa4c
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformWindows/WindowsFileThumbnails.swift)" = 1bd1b03a999bc732e76e8f2ad398d21721a76b65
+          git diff --check HEAD^ HEAD
+          git diff --stat HEAD^ HEAD
+          git diff --exit-code HEAD^ HEAD -- packages/PlatformServices/Tests
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Check both revisions with the same Swift compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix=()
+          options=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          else
+            options=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608)
+          fi
+          "${prefix[@]}" swift --version
+          git checkout --detach f6635d616b7302c0a7535729628f8c275180f645
+          for rev in before after; do
+            if [[ "$rev" == after ]]; then git checkout --detach 5ec4e9323b088d8d4d3482927ccba7d8ba105896; fi
+            echo "REVISION $rev $(git rev-parse HEAD)"
+            "${prefix[@]}" swift build --package-path packages/PlatformServices --build-tests "${options[@]}" > "$rev-build.log" 2>&1 || { grep -Ei 'error:|fatal' "$rev-build.log" | head -40; tail -25 "$rev-build.log"; exit 1; }
+            tail -3 "$rev-build.log"
+            "${prefix[@]}" swift test --package-path packages/PlatformServices --skip-build --filter FileThumbnailsTests --parallel --num-workers 2 --xunit-output "$PWD/$rev.xml"
+            python - "$rev" <<'PY'
+          from collections import Counter
+          import os, sys, xml.etree.ElementTree as ET
+          cases = list(ET.parse(sys.argv[1] + '.xml').iter('testcase'))
+          assert all(node.find(tag) is None for node in cases for tag in ('failure','error','skipped'))
+          counts = Counter(n.attrib['classname'].split('.')[-1] for n in cases)
+          print('THUMBNAILS', sys.argv[1], counts)
+          expected = {'WindowsFileThumbnailsTests':24} if os.environ['RUNNER_OS']=='Windows' else {'LinuxFileThumbnailsTests':24,'WindowsFileThumbnailsTests':22}
+          assert counts == expected
+          PY
+          done
+      - name: Test all of PlatformServices on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" swift test --package-path packages/PlatformServices --skip-build --parallel --num-workers 3 --xunit-output "$PWD/all.xml" > full.log 2>&1 || { tail -55 full.log; exit 1; }
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse('all.xml').iter('testcase'))
+          print('PACKAGE', len(cases), 'skipped', sum(t.find('skipped') is not None for t in cases))
+          assert len(cases)>46 and all(t.find(tag) is None for t in cases for tag in ('failure','error'))
+          PY
+      - name: Check package dependencies, platform guards and Swift totals
+        if: always() && runner.os == 'Linux'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 5ec4e9323b088d8d4d3482927ccba7d8ba105896
+          code=0
+          for lint in lint-deps lint-platform-gates lint-platform lint-swift-size; do
+            python3 -B "tools/$lint" --ci > "$lint.log" 2>&1 || code=1
+            head -12 "$lint.log"
+          done
+          exit "$code"
