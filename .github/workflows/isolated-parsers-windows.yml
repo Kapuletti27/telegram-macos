@@ -1,4 +1,4 @@
-name: TIFF scans through the isolated picture helper
+name: TIFF Lab colours through the isolated picture helper
 
 on:
   push:
@@ -14,27 +14,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, ubuntu-latest]
     timeout-minutes: 35
     env:
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e22189cf40423b14d185239d48141171c224f15d
+          ref: 58a895688b3276bb974428e94795eb8a92d90f10
           persist-credentials: false
           fetch-depth: 3
       - name: Verify candidate and check out the recorded Loom dependency
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~2)" = cbb154abd6ee94e5a0ce19392dc50b950c79680f
+          test "$(git rev-parse HEAD~2)" = 38f434dca715648e33f893c585f59ca65dbbe8c9
           git diff --check HEAD~2 HEAD
           git diff --stat HEAD~2 HEAD
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFCompression.swift)" = 7bbe838ab8e9e86a28259325d2702770294cb092
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFFax.swift)" = 183c40feffdb11a32517e20750be0052fd1e2209
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFPicture.swift)" = 69ff7dc904e5809403b744b66a08bba31ef01e61
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests/TIFFPictureTests.swift)" = ebea83f1a298dab6e585f7253dd993c13d435fe2
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFLab.swift)" = 3fb669ea861667753da317cf63a908c697b2a9a8
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFPicture.swift)" = 47bbb106e100701af321b5ed62f98bb248584250
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests/TIFFPictureTests.swift)" = 95b35567aeec6bd9a67c6bb49201e8eca90976f3
           git config --local submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
           git submodule update --init --depth 1 -- packages/Loom
           git -C packages/Loom rev-parse HEAD
@@ -43,7 +42,7 @@ jobs:
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
-      - name: Run the TIFF suite and pass two independent libtiff files through the client
+      - name: Run the TIFF suite and pass two Lab colour fixtures through the client
         shell: bash
         run: |
           set -euo pipefail
@@ -69,6 +68,7 @@ jobs:
             docker pull --quiet "$SWIFT_IMAGE"
             args=(--prefix "docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume $PWD:$PWD --workdir $PWD $SWIFT_IMAGE")
           fi
+          "$py" -X utf8 -B tools/lint-swift-size --top 0
           "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeTIFFTests "${args[@]}"
           "$py" -X utf8 -B - <<'PY'
           from pathlib import Path
@@ -76,20 +76,22 @@ jobs:
           source = path.read_text(encoding="utf-8")
           marker = "    func testAFaxWithUnequalResolutionGetsItsShape()"
           assert source.count(marker) == 1
-          test = """    func testCCITTScansInTheIsolatedHelper() throws {
+          test = """    func testLabColorInTheIsolatedHelper() throws {
                   let client = makeClient()
-                  let white = [UInt8](repeating: 255, count: 64)
-                  let black = Array(repeating: [UInt8]([0, 0, 0, 255]), count: 16).flatMap { $0 }
-                  let expected = Data(white + black + white)
+                  let expected: [UInt8] = [0, 0, 0, 255, 82, 132, 32, 255, 14, 216, 222, 255, 255, 255, 255, 255]
                   for file in [
-                      "SUkqAA4AAACoNQXAqAAJAAABAwABAAAAEAAAAAEBAwABAAAAAwAAAAIBAwABAAAAAQAAAAMBAwABAAAAAgAAAAYBAwABAAAAAAAAABEBBAABAAAACAAAABYBAwABAAAAAwAAABcBBAABAAAABQAAABwBAwABAAAAAQAAAAAAAAA=",
-                      "SUkqABAAAACoADUFwACoAAkAAAEDAAEAAAAQAAAAAQEDAAEAAAADAAAAAgEDAAEAAAABAAAAAwEDAAEAAAADgAAABgEDAAEAAAAAAAAAEQEEAAEAAAAIAAAAFgEDAAEAAAADAAAAFwEEAAEAAAAIAAAAHAEDAAEAAAABAAAAAAAAAA=="
+                      "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAAACA4i3I1fD/AAA=",
+                      "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAIAAyAD/AIAAYgBVAIAAgACtAHAAgAA="
                   ] {
                       let input = try XCTUnwrap(Data(base64Encoded: file))
                       let result = try XCTUnwrap(decode(client, input).result)
                       XCTAssertEqual(result.typeIdentifier, "public.tiff")
-                      XCTAssertEqual([result.raster?.width, result.raster?.height], [16, 3])
-                      XCTAssertEqual(result.raster?.pixels?.premultipliedRGBA, expected)
+                      XCTAssertEqual([result.raster?.width, result.raster?.height], [4, 1])
+                      let actual = try XCTUnwrap(result.raster?.pixels?.premultipliedRGBA)
+                      XCTAssertEqual(actual.count, expected.count)
+                      for (found, target) in zip(actual, expected) {
+                          XCTAssertLessThanOrEqual(abs(Int(found) - Int(target)), 1)
+                      }
                   }
               }
 
@@ -97,4 +99,4 @@ jobs:
           path.write_text(source.replace(marker, test + marker), encoding="utf-8")
           PY
           "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeProcessTests "${args[@]}" | tee tiff-process.log
-          grep -F 'testCCITTScansInTheIsolatedHelper' tiff-process.log || grep -r -F -l --include='*.xml' 'testCCITTScansInTheIsolatedHelper' .build
+          grep -F 'testLabColorInTheIsolatedHelper' tiff-process.log || grep -r -F -l --include='*.xml' 'testLabColorInTheIsolatedHelper' .build
