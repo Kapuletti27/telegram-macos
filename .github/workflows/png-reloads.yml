@@ -1,0 +1,295 @@
+name: Check memory and pixels when reloading indexed PNG thumbnails
+on:
+  push:
+    branches: [experiment/png-thumbnail-reloads]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 82acdb12ee65ec7c85c06c8ceb6577f613452057
+          persist-credentials: false
+      - name: Check source files and thumbnail patch
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 82acdb12ee65ec7c85c06c8ceb6577f613452057
+          test "$(git rev-parse HEAD:Devkit/media/src/png_thumb.rs)" = 510f710c50e05bc2ea9309bc4cb752c6c70fc1ab
+          test "$(git rev-parse HEAD:Devkit/media/src/lib.rs)" = f4a2455275b7a748ab32dfe034157620ff3021e5
+          test "$(git rev-parse HEAD:Devkit/media/Cargo.lock)" = 664e75bc9be731d5cfc30cae046adcf4233563d1
+          test "$(git rev-parse HEAD:Devkit/gpui/src/desktop/media.rs)" = 42dd9712a59573bf4147858549eec2bada789bdf
+          cat >thumb.patch <<'PATCH'
+          diff --git a/Devkit/media/src/png_thumb.rs b/Devkit/media/src/png_thumb.rs
+          --- a/Devkit/media/src/png_thumb.rs
+          +++ b/Devkit/media/src/png_thumb.rs
+          @@ -12,12 +12,13 @@
+               if expected.is_some_and(|size| size != (width, height)) { return None; }
+               let size = Size::new(width, height)?;
+               let step = still::step((width, height), side);
+          -    if header.interlaced || header.bit_depth != BitDepth::Eight || step < 2 || size.bytes < 4 << 20 { return None; }
+          +    if header.interlaced || step < 2 || size.bytes < 4 << 20 { return None; }
+          +    if header.bit_depth != BitDepth::Eight && header.color_type != ColorType::Indexed { return None; }
+               let mut reader = decoder.read_info().ok()?;
+               let info = reader.info();
+          -    if info.animation_control.is_some() || info.frame_control.is_some() || info.icc_profile.is_some() || info.exif_metadata.is_some() || info.trns.is_some() { return None; }
+          +    if info.animation_control.is_some() || info.frame_control.is_some() || info.icc_profile.is_some() || info.exif_metadata.is_some() { return None; }
+               let (color, depth) = reader.output_color_type();
+          -    if depth != BitDepth::Eight { return None; }
+          +    if depth != BitDepth::Eight || (info.trns.is_some() && color != ColorType::Rgba) { return None; }
+               let (w,h) = (width.div_ceil(step), height.div_ceil(step));
+               let pixels = match color {
+                   ColorType::Grayscale => stripes::<1>(&mut reader, width, height, step, false)?,
+          @@ -39,9 +40,7 @@
+               for top in (0..height as usize).step_by(rows) {
+                   let block = &mut stripe[..rows.min(height as usize - top) * stride];
+                   for line in block.chunks_exact_mut(stride) {
+          -            let row = reader.next_row().ok()??;
+          -            if row.data().len() != stride { return None; }
+          -            line.copy_from_slice(row.data());
+          +            reader.read_row(line).ok()??;
+                   }
+                   if alpha { premultiply(block); }
+                   pixels.extend(still::shrunk::<N>(block, width, step as u32));
+          @@ -83,6 +82,45 @@
+               }
+           
+               #[test]
+          +    fn packed_palettes_and_color_keys_match_the_full_decode() {
+          +        let (width, height) = (1025_u32, 1031);
+          +        for depth in [BitDepth::One, BitDepth::Two, BitDepth::Four, BitDepth::Eight] {
+          +            for transparent in [false, true] {
+          +                let mut data = Vec::new();
+          +                let mut encoder = png::Encoder::new(&mut data, width, height);
+          +                encoder.set_color(ColorType::Indexed);
+          +                encoder.set_depth(depth);
+          +                let colors = 1 << depth as usize;
+          +                encoder.set_palette((0..colors * 3).map(|i| (i * 73) as u8).collect::<Vec<_>>());
+          +                if transparent { encoder.set_trns(vec![0, 117]); }
+          +                let stride = (width as usize * depth as usize).div_ceil(8);
+          +                let pixels: Vec<_> = (0..stride * height as usize).map(|i| (i * 37) as u8).collect();
+          +                encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+          +                check_thumbnail(&data);
+          +            }
+          +        }
+          +        let mut data = Vec::new();
+          +        let mut encoder = png::Encoder::new(&mut data, width, height);
+          +        encoder.set_color(ColorType::Rgb);
+          +        encoder.set_trns(vec![0, 19, 0, 23, 0, 29]);
+          +        let mut pixels = vec![177; width as usize * height as usize * 3];
+          +        for pixel in pixels.chunks_exact_mut(3).step_by(3) {
+          +            pixel.copy_from_slice(&[19, 23, 29]);
+          +        }
+          +        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+          +        check_thumbnail(&data);
+          +    }
+          +
+          +    fn check_thumbnail(data: &[u8]) {
+          +        for side in [513, 334, 13] {
+          +            let full = loom_media_take_still(loom_media_open_bytes(data.into()), side).unwrap();
+          +            assert_eq!(take(data, None, side).unwrap(), full);
+          +        }
+          +        assert!(take(&data[..data.len() / 2], None, 334).is_none());
+          +        assert!(take(&data[..data.len() - 12], None, 334).is_none());
+          +    }
+          +
+          +    #[test]
+               fn unsupported_and_incomplete_pictures_keep_the_old_path() {
+                   let data = encoded(1031, 1025, ColorType::Rgba);
+                   assert!(take(&data, Some((1031, 1024)), 334).is_none());
+          PATCH
+          git apply --check --whitespace=error thumb.patch
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Build and test both revisions
+        shell: bash
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          mkdir -p examples
+          test ! -e examples/reload.rs
+          cat >examples/reload.rs <<'RS'
+          use loom_media::{loom_media_close, loom_media_height, loom_media_open_path, loom_media_take_png_path, loom_media_take_still, loom_media_width};
+          use std::io::{self, Read, Write};
+          use std::time::Instant;
+
+          fn main() {
+              let args: Vec<_> = std::env::args().collect();
+              let path = &args[1];
+              let width = args[2].parse::<u32>().unwrap();
+              let height = args[3].parse::<u32>().unwrap();
+              let edge = args[4].parse::<u32>().unwrap();
+              let began = Instant::now();
+              let small = loom_media_take_png_path(path, Some((width, height)), edge);
+              let strips = small.is_some();
+              let (w, h, bytes) = small.unwrap_or_else(|| {
+                  let id = loom_media_open_path(path.as_bytes().into());
+                  assert_ne!(id, 0);
+                  assert_eq!((loom_media_width(id), loom_media_height(id)), (width, height));
+                  let pixels = loom_media_take_still(id, edge);
+                  loom_media_close(id);
+                  pixels.unwrap()
+              });
+              let us = began.elapsed().as_micros();
+              assert_eq!(bytes.len(), w as usize * h as usize * 4);
+              let mut out = io::stdout().lock();
+              writeln!(out, "{us} {w} {h} {strips}").unwrap();
+              out.flush().unwrap();
+              io::stdin().read_exact(&mut [0]).unwrap();
+              out.write_all(&bytes).unwrap();
+          }
+          RS
+          cargo --version
+          for side in base head; do
+            if [ "$side" = head ]; then
+              (cd ../.. && git apply --whitespace=error thumb.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
+              test "$(git hash-object --path=src/png_thumb.rs src/png_thumb.rs)" = 666836a757842c25385fbfe494e9cee1a605330c
+            fi
+            echo "$side $(git hash-object --path=src/png_thumb.rs src/png_thumb.rs)"
+            cargo build --locked --release
+            cargo build --locked --release --example reload
+            cargo test --locked --release -- --test-threads=1
+            mkdir -p "target/$side"
+            if [ "$RUNNER_OS" = Windows ]; then
+              clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
+              target/release/abi.exe
+              cp target/release/examples/reload.exe "target/$side/"
+            else
+              cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+              LD_LIBRARY_PATH="$PWD/target/release" target/abi
+              cp target/release/examples/reload "target/$side/"
+            fi
+          done
+      - name: Compare every pixel and read peak process memory
+        working-directory: Devkit/media
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          """Fresh-process peak memory and exact RGBA comparison for two locked Rust builds."""
+          import collections
+          import ctypes as ct
+          import hashlib
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import statistics
+          import struct
+          import subprocess
+          import zlib
+
+          ROOT = Path('target').resolve()
+          W,H = 4001,3001
+          EXE = 'reload.exe' if os.name == 'nt' else 'reload'
+          CASES = [('pal1',1,3,False), ('pal2a',2,3,True), ('pal4a',4,3,True),
+                   ('pal8a',8,3,True), ('rgbkey',8,2,True), ('rgb',8,2,False),
+                   ('rgba',8,6,False), ('grayalpha',8,4,False), ('gray16',16,0,False)]
+
+
+          def chunk(kind,data):
+              return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+
+
+          def image(depth,kind,keyed,width,height):
+              header = struct.pack('>IIBBBBB',width,height,depth,kind,0,0,0)
+              png = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)
+              if kind==3:
+                  n=1<<depth
+                  colors=bytes((i*61+7)%256 for i in range(3*n))
+                  png+=chunk(b'PLTE',colors)
+                  if keyed:
+                      png+=chunk(b'tRNS',bytes(i*255//(n-1) for i in range(n)))
+              if keyed and kind==2:
+                  png+=chunk(b'tRNS',struct.pack('>HHH',0,0,0))
+              across=(width*{0:1,2:3,3:1,4:2,6:4}[kind]*depth+7)//8
+              enc=zlib.compressobj(3)
+              blocks=[]
+              for y in range(height):
+                  seed=(y//17)%199
+                  unit=bytes((i*11+seed)%256 for i in range(95))+bytes(31)
+                  line=(unit*((across+len(unit)-1)//len(unit)))[:across]
+                  blocks.append(enc.compress(b'\x00'+line))
+              return png+chunk(b'IDAT',b''.join(blocks)+enc.flush())+chunk(b'IEND',b'')
+
+
+          def high_water(job):
+              if os.name=='nt':
+                  from ctypes import wintypes as wt
+                  class Counters(ct.Structure):
+                      _fields_=[('cb',wt.DWORD),('faults',wt.DWORD),('peak',ct.c_size_t),('other',ct.c_size_t*7)]
+                  stats=Counters()
+                  stats.cb=ct.sizeof(stats)
+                  read=ct.WinDLL('psapi',use_last_error=True).GetProcessMemoryInfo
+                  read.argtypes=(wt.HANDLE,ct.POINTER(Counters),wt.DWORD)
+                  read.restype=wt.BOOL
+                  if not read(wt.HANDLE(int(job._handle)),ct.byref(stats),stats.cb):
+                      raise ct.WinError(ct.get_last_error())
+                  return stats.peak
+              status=Path('/proc',str(job.pid),'status').read_text()
+              return int(next(x for x in status.splitlines() if x.startswith('VmHWM:')).split()[1])*1024
+
+
+          def run(side,path,w,h,edge):
+              app=ROOT/side/EXE
+              with subprocess.Popen([app,path,str(w),str(h),str(edge)],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as job:
+                  try:
+                      head=job.stdout.readline().decode('ascii').strip().split()
+                      assert len(head)==4, (app,path,head)
+                      us,a,b,mode=head
+                      peak=high_water(job)
+                      assert peak>0
+                      job.stdin.write(b'1')
+                      job.stdin.flush()
+                      data=job.stdout.read()
+                      assert job.wait(timeout=45)==0
+                  finally:
+                      if job.poll() is None:
+                          job.kill()
+                          job.wait()
+              step=(max(w,h)+edge-1)//edge
+              assert (int(a),int(b))==((w+step-1)//step,(h+step-1)//step)
+              assert len(data)==int(a)*int(b)*4
+              return (int(us),peak,mode),data
+
+
+          def main():
+              assert os.environ.get('HOST_KIND')=='github-hosted'
+              for name,depth,kind,alpha in CASES:
+                  width,height=(W,H)
+                  path=ROOT/(name+'.png')
+                  path.write_bytes(image(depth,kind,alpha,width,height))
+                  for edge in (1024,503):
+                      samples=collections.defaultdict(list)
+                      for n in range(21):
+                          rows={}
+                          for side in (('base','head') if n%2==0 else ('head','base')):
+                              row,pixels=run(side,path,width,height,edge)
+                              rows[side]=pixels
+                              if n:
+                                  samples[side].append(row)
+                          assert rows['base']==rows['head'],(name,edge,n)
+                      result={'case':name,'edge':edge,'bytes':len(rows['head']),'digest':hashlib.sha256(rows['head']).hexdigest()}
+                      for side in ('base','head'):
+                          times,peaks,mode=zip(*samples[side])
+                          expected = name in ('rgb','rgba') or (side=='head' and name in ('pal1','pal2a','pal4a','pal8a','rgbkey'))
+                          assert set(mode)=={str(expected).lower()},(name,side,mode)
+                          result[side]=dict(us=statistics.median(times),p95=sorted(times)[math.ceil(len(times)*0.95)-1],
+                                            peak=statistics.median(peaks),strips=mode[0],samples=samples[side])
+                      print('RELOAD',json.dumps(result,separators=(',',':')),flush=True)
+                  path.unlink()
+
+
+          if __name__=='__main__':
+              main()
