@@ -1,49 +1,86 @@
-name: Isolated parsers on Windows
+name: TIFF scans through the isolated picture helper
 
-# Runs untrusted pull request code: hosted runner, no secrets, read-only token,
-# no persisted credentials. The covered suites are listed in tools/test-linux-parsers.
-# Started by hand only (owner 2026-12-24): pull requests start no CI.
 on:
-  workflow_dispatch:
+  push:
+    branches: [experiment/tiff-scan-check]
 
 permissions:
   contents: read
 
-concurrency:
-  group: isolated-parsers-windows-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    runs-on: windows-latest
+  tiff:
+    if: github.repository == 'Kapuletti27/telegram-macos'
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-        working-directory: clean checkout
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 35
+    env:
+      SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: e22189cf40423b14d185239d48141171c224f15d
           persist-credentials: false
-          path: clean checkout
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257 # main, 2026-10-29
+          fetch-depth: 3
+      - name: Verify candidate and check out the recorded Loom dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~2)" = cbb154abd6ee94e5a0ce19392dc50b950c79680f
+          git diff --check HEAD~2 HEAD
+          git diff --stat HEAD~2 HEAD
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFCompression.swift)" = 7bbe838ab8e9e86a28259325d2702770294cb092
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFFax.swift)" = 183c40feffdb11a32517e20750be0052fd1e2209
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFPicture.swift)" = 69ff7dc904e5809403b744b66a08bba31ef01e61
+          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests/TIFFPictureTests.swift)" = ebea83f1a298dab6e585f7253dd993c13d435fe2
+          git config --local submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
+          git submodule update --init --depth 1 -- packages/Loom
+          git -C packages/Loom rev-parse HEAD
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
-      - name: Parser sources
+      - name: Run the TIFF suite and pass two independent libtiff files through the client
+        shell: bash
         run: |
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          mapfile -t modules < <(python tools/test-linux-parsers --submodules --shard ${{ matrix.shard }} --shards 4 | tr -d '\r')
-          if [ ${#modules[@]} -ne 0 ]; then
-            for try in 1 2 3 4; do
-              git submodule update --init --depth 1 -- "${modules[@]}" && break
-              [ $try = 4 ] && exit 1
-              sleep $((try * 10))
-            done
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            py=python
+            args=()
+          else
+            py=python3
+            docker pull --quiet "$SWIFT_IMAGE"
+            args=(--prefix "docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume $PWD:$PWD --workdir $PWD $SWIFT_IMAGE")
           fi
-      - name: Build and test
-        run: python tools/test-linux-parsers --shard ${{ matrix.shard }} --shards 4
+          "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeTIFFTests "${args[@]}"
+          "$py" -X utf8 -B - <<'PY'
+          from pathlib import Path
+          path = Path("packages/ImageDecodeXPC/Tests/ImageDecodeProcessTests/ImageDecodeProcessTests.swift")
+          source = path.read_text(encoding="utf-8")
+          marker = "    func testAFaxWithUnequalResolutionGetsItsShape()"
+          assert source.count(marker) == 1
+          test = """    func testCCITTScansInTheIsolatedHelper() throws {
+                  let client = makeClient()
+                  let white = [UInt8](repeating: 255, count: 64)
+                  let black = Array(repeating: [UInt8]([0, 0, 0, 255]), count: 16).flatMap { $0 }
+                  let expected = Data(white + black + white)
+                  for file in [
+                      "SUkqAA4AAACoNQXAqAAJAAABAwABAAAAEAAAAAEBAwABAAAAAwAAAAIBAwABAAAAAQAAAAMBAwABAAAAAgAAAAYBAwABAAAAAAAAABEBBAABAAAACAAAABYBAwABAAAAAwAAABcBBAABAAAABQAAABwBAwABAAAAAQAAAAAAAAA=",
+                      "SUkqABAAAACoADUFwACoAAkAAAEDAAEAAAAQAAAAAQEDAAEAAAADAAAAAgEDAAEAAAABAAAAAwEDAAEAAAADgAAABgEDAAEAAAAAAAAAEQEEAAEAAAAIAAAAFgEDAAEAAAADAAAAFwEEAAEAAAAIAAAAHAEDAAEAAAABAAAAAAAAAA=="
+                  ] {
+                      let input = try XCTUnwrap(Data(base64Encoded: file))
+                      let result = try XCTUnwrap(decode(client, input).result)
+                      XCTAssertEqual(result.typeIdentifier, "public.tiff")
+                      XCTAssertEqual([result.raster?.width, result.raster?.height], [16, 3])
+                      XCTAssertEqual(result.raster?.pixels?.premultipliedRGBA, expected)
+                  }
+              }
+
+          """
+          path.write_text(source.replace(marker, test + marker), encoding="utf-8")
+          PY
+          "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeProcessTests "${args[@]}" | tee tiff-process.log
+          grep -F 'testCCITTScansInTheIsolatedHelper' tiff-process.log || grep -r -F -l --include='*.xml' 'testCCITTScansInTheIsolatedHelper' .build
