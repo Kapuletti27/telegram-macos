@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     timeout-minutes: 35
     env:
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
@@ -50,6 +50,20 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             py=python
             args=()
+            export TIFF_BASH="$(cygpath -am /usr/bin/bash.exe)"
+            python -X utf8 -B - <<'PY'
+          import os
+          from pathlib import Path
+          shell = Path(os.environ["TIFF_BASH"])
+          assert shell.is_file() and shell.name == "bash.exe"
+          script = Path("tools/test-linux-parsers")
+          source = script.read_text(encoding="utf-8")
+          before = 'subprocess.run(["bash", str(ROOT / "core-xprojects" / "loom-media" / "build.sh")], check=True)'
+          after = 'subprocess.run([os.environ["TIFF_BASH"], "core-xprojects/loom-media/build.sh"], cwd=ROOT, check=True)'
+          assert source.count(before) == 1
+          script.write_text(source.replace(before, after), encoding="utf-8")
+          print("Using Git for Windows rather than the WSL launcher:", shell)
+          PY
           else
             py=python3
             docker pull --quiet "$SWIFT_IMAGE"
