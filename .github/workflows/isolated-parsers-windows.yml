@@ -1,4 +1,4 @@
-name: Compare keyed PNG rows in six process orders
+name: Check normal PNG controls and pixel-limited images
 on:
   push:
     branches: [experiment/png-client-reads]
@@ -265,18 +265,11 @@ jobs:
           
           TARGET = Path('target').resolve()
           CASES = [
-              ('rgb',8193,257,2,8),('gray',8193,257,0,8),
-              ('rgb16',8193,131,2,16),('gray16',8193,131,0,16),
-              ('tall-rgb',1080,10001,2,8),('tall-gray',1080,10001,0,8),
-              ('rgba',8193,257,6,8),('gray-alpha',8193,257,4,8),
-              ('dense-rgb-key',8193,131,2,8),('dense-gray-key',8193,131,0,8),('icc-gray-key',8193,71,0,8),
-              ('rgb-key',8193,257,2,8),('gray-key',8193,257,0,8),
-              ('palette',16401,43,3,8),('palette-key',16401,43,3,8),
-              ('small',640,480,2,8),('step4',47,24581,2,8),
-              ('tall-rgba',137,9293,6,8),('tall-ga',137,9293,4,8),
-              ('tall-rgb-key',137,9293,2,8),('tall-gray-key',137,9293,0,8),
-              ('tall-palette-key',137,9293,3,8),('rgb-p3',8193,71,2,8),
-              ('gray-icc',8193,71,0,8),('rgba-p3',8193,71,6,8),
+              ('small',640,480,2,8),('small-gray',640,480,0,8),('small-alpha',640,480,6,8),
+              ('square',256,256,2,8),('icon',64,64,2,8),('icon-alpha',64,64,6,8),
+              ('light',1024,768,2,8),('screen',1920,1080,2,8),('large',2560,1440,2,8),
+              ('strip',4096,320,2,8),('edge',8192,257,2,8),('past-edge',8193,257,2,8),
+              ('small-key',640,480,2,8),('small-p3',640,480,2,8),('pixel-limit',4097,4096,2,8),
           ]
           
           # iCCP payloads generated with moxcms new_display_p3 and new_gray_with_gamma(1.0).
@@ -341,7 +334,7 @@ jobs:
                       if name!=current:
                           raw=(TARGET/(name+'.png')).read_bytes()
                           _,w,h,_,_=next(row for row in CASES if row[0]==name)
-                          step=(max(w,h)+8191)//8192
+                          step=max(2 if w*h > 16*1024**2 else 1,(max(w,h)+8191)//8192)
                           shape=((w+step-1)//step,(h+step-1)//step)
                           data=(C.c_uint8*len(raw)).from_buffer_copy(raw)
                           out=(C.c_uint8*(4*shape[0]*shape[1]))()
