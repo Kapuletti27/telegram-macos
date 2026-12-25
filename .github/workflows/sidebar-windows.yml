@@ -1,0 +1,273 @@
+name: Count text layout reuse during a Windows sidebar drag
+on:
+  push:
+    branches: [experiment/sidebar-reflow]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 3d6db5c97b7eb339ba88efd74d7ff37884a8e5fc
+          persist-credentials: false
+      - name: Check inputs and add diagnostic counters
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3d6db5c97b7eb339ba88efd74d7ff37884a8e5fc
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Bench.swift)" = af99ca1215757a693b316007b0d8c5861fa96269
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Typesetter.swift)" = 50a5d794456653d0e22a07c6a0f6d05c47306348
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/ElementText.swift)" = 43d59dae65b567436644d40abca9f43bd6ab0390
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/TransitionScenarios.swift)" = bf236acc4b56706d844fbacc7d38163bcb7bb5d2
+          test "$(git rev-parse HEAD:Benchmarks/LoomLayoutBench/Scenes/Scenarios/sidebar-drag-reflow.loom)" = 0a86303b9857fa5361ddb24808585e05fcfeb2bd
+          test "$(git rev-parse HEAD:Devkit/desktop/package.sh)" = 550355d0044d297e99009fe02f263ae0b9920c05
+          test "$(git rev-parse HEAD:Devkit/desktop/Package.swift)" = f373b8026bcb1c2a6e5a211111866a52f15ccd55
+          test "$(git rev-parse HEAD:.github/actions/setup-ffmpeg/action.yml)" = b5dd0962f21870e6f6ab99bee363bf289ff0e892
+          cat >probe.patch <<'PATCH'
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Bench.swift b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          index af99ca1215757a693b316007b0d8c5861fa96269..87770d9ac927b03c6ca8d3fcfe8e85fbc511a981 100644
+          --- a/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          @@ -47,4 +47,5 @@ final class Bench: SceneStage {
+               private var index = -Bench.warmUp - 1
+               private var ticked = false
+          +    private let probe560 = ReflowProbe()
+               private var painted = 0
+               private var spent: [Double] = []
+          @@ -91,5 +92,7 @@ final class Bench: SceneStage {
+                   self.scale = scale
+                   timed(.bench) { pictures.show(frame: (index + Self.warmUp) / 2, scale: scale) }
+          +        screen.type.probe560 = (0..<frames).contains(index) ? probe560 : nil
+                   timed(.layout) { screen.frame(size, scale: scale, time: time) }
+          +        screen.type.endProbe560()
+                   guard (0..<frames).contains(index) else { return }
+                   painted += 1
+          @@ -105,5 +108,8 @@ final class Bench: SceneStage {
+                   if let report {
+                       footprints.append(ProcessMemory.megabytes)
+          -            if footprints.count > SettledMemory.frames { finish(report) }
+          +            if footprints.count > SettledMemory.frames {
+          +                Log.warn("PROBE560 frames=\(painted) \(probe560.summary)")
+          +                finish(report)
+          +            }
+                   }
+                   let start = ContinuousClock.now
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/ElementText.swift b/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          index 43d59dae65b567436644d40abca9f43bd6ab0390..c9cad3beb8c7b11fac23a68bbe2d2e6758ab326e 100644
+          --- a/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          @@ -26,7 +26,8 @@ final class ElementText {
+               }
+
+          -    func block(width: CGFloat, make: () -> TextBlock) -> TextBlock {
+          +    func block(width: CGFloat, probe: ReflowProbe? = nil, make: () -> TextBlock) -> TextBlock {
+                   if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width) }) { return known.block }
+                   let made = make()
+          +        probe?.miss(made, among: blocks)
+                   if blocks.count == Self.widthsKept { blocks.removeFirst() }
+                   blocks.append((width, made))
+          @@ -42,2 +43,59 @@ extension Typesetter.Key {
+               }
+           }
+          +
+          +final class ReflowProbe {
+          +    private var misses = 0, truncated = 0, sameGeometry = 0, sameEllipsis = 0
+          +    private var total = 0, old = 0, extra = 0, oldExtra = 0
+          +    private var peakBlocks = 0, peakOld = 0, peakExtra = 0, peakOldExtra = 0
+          +
+          +    func miss(_ made: TextBlock, among blocks: [(width: CGFloat, block: TextBlock)]) {
+          +        misses += 1
+          +        guard made.truncated else { return }
+          +        truncated += 1
+          +        var match = false
+          +        let a = made.layout
+          +        for (_, other) in blocks where other.truncated {
+          +            let b = other.layout
+          +            guard a.cuts == b.cuts, a.bounds == b.bounds, a.size == b.size, a.reach == b.reach,
+          +                  a.baselines == b.baselines, a.lineHeight == b.lineHeight, a.height == b.height,
+          +                  a.ascent == b.ascent, a.descent == b.descent, a.lineMetrics == b.lineMetrics,
+          +                  a.face == b.face, a.insets == b.insets, a.indent == b.indent, a.middles == b.middles,
+          +                  a.rightToLeft == b.rightToLeft, a.runsRightToLeft == b.runsRightToLeft, a.fillsWidth == b.fillsWidth,
+          +                  a.directions.elementsEqual(b.directions, by: { $0.starts == $1.starts && $0.contains == $1.contains }),
+          +                  a.boxes.elementsEqual(b.boxes, by: { $0.frame == $1.frame && $0.quote == $1.quote }),
+          +                  made.smooth == other.smooth, made.widths == other.widths, made.mirrored == other.mirrored,
+          +                  made.strikes.elementsEqual(other.strikes, by: { $0.line == $1.line && $0.rect == $1.rect && $0.ink == $1.ink })
+          +            else { continue }
+          +            match = true
+          +            if a.ellipsisAt == b.ellipsisAt {
+          +                sameEllipsis += 1
+          +                break
+          +            }
+          +        }
+          +        if match { sameGeometry += 1 }
+          +    }
+          +
+          +    func sample(_ blocks: [Typesetter.Key: TextBlock], at frame: Int) {
+          +        var newest: [Typesetter.Key: Int] = [:]
+          +        total = blocks.count
+          +        old = 0
+          +        for (source, block) in blocks {
+          +            var key = source
+          +            key.width = 0
+          +            newest[key] = max(newest[key] ?? block.stamp, block.stamp)
+          +            if frame - block.stamp > 16 { old += 1 }
+          +        }
+          +        extra = total - newest.count
+          +        oldExtra = old - newest.values.filter { frame - $0 > 16 }.count
+          +        peakBlocks = max(peakBlocks, total)
+          +        peakOld = max(peakOld, old)
+          +        peakExtra = max(peakExtra, extra)
+          +        peakOldExtra = max(peakOldExtra, oldExtra)
+          +    }
+          +
+          +    var summary: String {
+          +        "misses=\(misses) truncated=\(truncated) sameGeometry=\(sameGeometry) sameEllipsis=\(sameEllipsis)"
+          +            + " blocks=\(total) old=\(old) extra=\(extra) oldExtra=\(oldExtra)"
+          +            + " peakBlocks=\(peakBlocks) peakOld=\(peakOld) peakExtra=\(peakExtra) peakOldExtra=\(peakOldExtra)"
+          +    }
+          +}
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          index 50a5d794456653d0e22a07c6a0f6d05c47306348..c3f46ecf6ce2ceae95da75d1013dbd961474e172 100644
+          --- a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          @@ -599,4 +599,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
+               }
+
+          +    var probe560: ReflowProbe?
+          +
+          +    func endProbe560() {
+          +        probe560?.sample(blocks, at: frame)
+          +        probe560 = nil
+          +    }
+          +
+               func sweep() {
+                   if !pieces.isEmpty {
+          @@ -612,4 +619,5 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
+                   frame += 1
+                   guard frame % 8 == 0 else { return }
+          +        probe560?.sample(blocks, at: frame)
+                   (olderSplits, splits, splitLength) = (splits, [:], 0)
+                   (olderStarts, starts) = (starts, [:])
+          @@ -937,5 +945,5 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
+
+               func block(_ e: Element, _ text: ElementText, width: CGFloat) -> TextBlock {
+          -        let made = text.block(width: width) { block(e, content: text.content, width: width) }
+          +        let made = text.block(width: width, probe: probe560) { block(e, content: text.content, width: width) }
+                   keep(made)
+                   return made
+          PATCH
+          git apply --check --whitespace=error probe.patch
+          git apply --whitespace=error probe.patch
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
+          git diff --stat
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package the Windows desktop client with capture
+        working-directory: Devkit/desktop
+        shell: bash
+        env:
+          LOOM_SWIFT_FLAGS: '-debug-info-format none -Xswiftc -use-ld=lld'
+        run: |
+          set -euo pipefail
+          swift --version
+          cargo --version
+          bash package.sh
+      - name: Count layouts for two 120-frame scenes without scoring
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          """Measure the frequency of redundant text layouts on a Windows hosted runner."""
+          import ctypes as C
+          from ctypes import wintypes as W
+          import json
+          import os
+          from pathlib import Path
+          from statistics import median
+          import subprocess
+          import threading
+
+          assert os.environ.get('HOST_KIND') == 'github-hosted'
+          app = Path('Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe').resolve()
+          assert app.is_file()
+          api = C.WinDLL('user32')
+          api.SetProcessDPIAware()
+          api.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
+          api.FindWindowW.restype = W.HWND
+          out = Path('evidence').resolve()
+          out.mkdir(exist_ok=True)
+
+
+          def watch(job, name, minimum_width, stop):
+              for _ in range(2000):
+                  if stop.wait(0.02) or job.poll() is not None:
+                      return
+                  handle = api.FindWindowW(None, name)
+                  if not handle:
+                      continue
+                  h = W.HWND(handle)
+                  owner = W.DWORD()
+                  api.GetWindowThreadProcessId(h, C.byref(owner))
+                  if owner.value != job.pid or not api.IsWindowVisible(h):
+                      continue
+                  client, window = W.RECT(), W.RECT()
+                  if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
+                      continue
+                  if client.right < 400:
+                      continue
+                  if client.right >= minimum_width and client.bottom >= 1360:
+                      return
+                  width = max(minimum_width,client.right) + window.right - window.left - client.right
+                  height = max(1360,client.bottom) + window.bottom - window.top - client.bottom
+                  ok = api.SetWindowPos(h,None,0,0,width,height,0x0002|0x0004|0x0010|0x0400)
+                  if not ok:
+                      raise OSError('Cannot fit the scene in the client area')
+                  api.GetClientRect(h,C.byref(client))
+                  print('Client', name, client.right, client.bottom, flush=True)
+                  if client.right < minimum_width or client.bottom < 1360:
+                      return
+
+
+          def run(name, width):
+              path = out/(name+'.json')
+              log = out/(name+'.log')
+              stop = threading.Event()
+              with log.open('wb') as stream:
+                  job = subprocess.Popen([app,'--bench',name,'--frames','120','--json',path],
+                                         stdout=stream,stderr=subprocess.STDOUT)
+                  monitor = threading.Thread(target=watch,args=(job,name,width,stop),daemon=True)
+                  monitor.start()
+                  try:
+                      job.wait(timeout=330)
+                  except subprocess.TimeoutExpired:
+                      job.kill()
+                      job.wait()
+                      raise
+                  finally:
+                      stop.set()
+                      monitor.join(3)
+              print(log.read_text(errors='replace')[-2200:],flush=True)
+              assert job.returncode==0,job.returncode
+              data=json.loads(path.read_bytes())
+              assert data['scenario']==name and data['frames']==data['painted']==len(data['frameMs'])==120
+              if name=='sidebar-drag-reflow':
+                  assert (data['window']['width'],data['window']['height'])==(1500,1360)
+              print('Diagnostic',name,data['frames'],data['painted'],data['window'],flush=True)
+              stages=data['stages']
+              for key in ('cpuMs','wallMs'):
+                  values=stages[key]
+                  assert len(values)==120 and all(len(row)==len(stages['names']) for row in values)
+                  print(key,{k:round(median(v),4) for k,v in zip(stages['names'],zip(*values))})
+
+
+          run('sidebar-drag-reflow',1500)
+          run('window-resize',1760)
