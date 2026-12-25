@@ -1,0 +1,405 @@
+name: Compare truncated chat previews on Windows
+on:
+  push:
+    branches: [experiment/truncated-previews]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 235
+    env:
+      PYTHONUTF8: '1'
+      LOOM_SWIFT_FLAGS: '-debug-info-format none -Xswiftc -use-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 82acdb12ee65ec7c85c06c8ceb6577f613452057
+          persist-credentials: false
+      - name: Verify input and patch without changing benchmark sources
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 82acdb12ee65ec7c85c06c8ceb6577f613452057
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/Typesetter.swift)" = 31fc333fcc8fb4b4ece14c482427643e28a0fcfd
+          test "$(git rev-parse HEAD:Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift)" = 4dc28d55c3aaff492914bcb03b90e96ab69415db
+          test "$(git rev-parse HEAD:Sources/LoomCore/ClusterLine.swift)" = afb14f5343e08c8edae4470e267266072607e7c1
+          test "$(git rev-parse HEAD:Devkit/desktop/Sources/LoomDesktop/ElementText.swift)" = 43d59dae65b567436644d40abca9f43bd6ab0390
+          test "$(git rev-parse HEAD:tools/arena/arena)" = ade4f50abc2d09fa1444bd986874254d198a4e97
+          test "$(git rev-parse HEAD:tools/arena/benches.json)" = 8ba931672681541ba0078c182db675cda396f263
+          test "$(git rev-parse HEAD:Devkit/desktop/Package.swift)" = ca349258d069b52bcd820d4f33886516a9ca9cec
+          test "$(git rev-parse HEAD:Devkit/desktop/package.sh)" = 0390ad7ecdf8dc8ac7e07d8a88ee003fdb67d19c
+          test "$(git rev-parse HEAD:.github/actions/setup-ffmpeg/action.yml)" = b5dd0962f21870e6f6ab99bee363bf289ff0e892
+          test "$(git rev-parse HEAD:scripts/unsafe-diff.sh)" = 618d8b58fc583fe7cc8c2f21213c8fa0a5e39a8e
+          cat > "$RUNNER_TEMP/cuts.patch" <<'PATCH'
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          index 31fc333fcc8fb4b4ece14c482427643e28a0fcfd..924f2c97bab7d6a6be00ceae3e171bed8e5a73bb 100644
+          --- a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+          @@ -76,13 +76,16 @@
+                   let width = CGFloat(key.width), shortens = key.truncation == .middle || key.truncation == .start
+                   let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
+                   let measurer = LoomClusterBreaker.Measurer(breaker)
+          -        var lastRoom = width
+          +        var lastRoom = width, tokenWidth: CGFloat = 0
+                   func last(_ start: Int, _ count: Int, _ room: CGFloat) -> (line: LoomClusterBreaker.Measurer.Line, source: LoomClusterBreaker.Measurer.Line, isCut: Bool) {
+                       lastRoom = room
+                       return measurer.lastLine(at: start, count: count, width: room, truncation: key.truncation.cut) {
+          -                type.split([Span(text: "\u{2026}", face: face)]).breaker.rest(at: 0)
+          -            }
+          -        }
+          +                let mark = type.split([Span(text: "\u{2026}", face: face)]).breaker.rest(at: 0)
+          +                tokenWidth = mark.metrics.width
+          +                return mark
+          +            }
+          +        }
+          +        var source: LoomClusterBreaker.Measurer.Line?
+                   let flowed: [LoomClusterBreaker.Measurer.Line]
+                   var origins: [CGPoint], size: CGSize, breakWidth = width
+                   indent = LoomFirstLineIndent(CGFloat(key.indent), in: width, fromRight: key.indentsFromRight)
+          @@ -108,6 +111,7 @@
+                           return (fitted.line, fitted.source)
+                       }
+                       (flowed, origins, size, truncated) = (flow.lines, flow.origins, flow.size, flow.truncated)
+          +            source = flow.truncationSource
+                       if let streamKey, !truncated, flowed.count >= 3 {
+                           type.keepStreamLayout(Typesetter.StreamLayout(splitId: split.id, grid: grid, lines: flowed, widths: flow.widths), for: streamKey)
+                       }
+          @@ -221,8 +225,15 @@
+                   let middle = key.quotes.isEmpty ? grid.baseline(0) - grid.advance / 2 : CGFloat(ascent - descent) / 2
+                   middles = origins.map { Double($0.y - middle) }
+                   let ink = flowed.reduce(0) { max($0, $1.flowWidth) }, breaksLikeItsWidth = key.quotes.isEmpty && key.indent == 0 && key.truncation != .balance
+          -        servedWidths = breaksLikeItsWidth && !truncated && !key.editing && ink <= width
+          -            ? kept.map { max(ink, $0.lowerBound)..<$0.upperBound } : nil
+          +        if truncated, breaksLikeItsWidth, !key.editing, !key.secret, key.truncation == .end, ink <= width,
+          +           let kept, kept.lowerBound <= size.width, wider.isEmpty, let last = flowed.last, let source,
+          +           let cut = breaker.widths(keepingEndOf: last, source: source, token: tokenWidth) {
+          +            let low = max(ink, kept.lowerBound, cut.lowerBound), high = min(kept.upperBound, cut.upperBound)
+          +            servedWidths = low < high ? low..<high : nil
+          +        } else {
+          +            servedWidths = breaksLikeItsWidth && !truncated && !key.editing && ink <= width
+          +                ? kept.map { max(ink, $0.lowerBound)..<$0.upperBound } : nil
+          +        }
+               }
+           
+               func serves(_ width: CGFloat) -> Bool { servedWidths?.contains(min(width, .greatestFiniteMagnitude)) == true }
+          diff --git a/Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift
+          index 4dc28d55c3aaff492914bcb03b90e96ab69415db..ce7ef965d779ce772ea564d6473317cdb3e53692 100644
+          --- a/Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift
+          +++ b/Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift
+          @@ -228,6 +228,40 @@
+                   }
+               }
+           
+          +    func testAnEllipsisKeepsItsLineOnlyWhenItsCutAndInkStayTheSame() throws {
+          +        let fresh = Typesetter(palette: type.palette, images: type.images)
+          +        let words = "one two three four five six seven eight nine ten eleven twelve"
+          +        for (label, canReuse) in [
+          +            (#"Text("\#(words)").lineLimit(1)"#, true),
+          +            (#"Text(spans: [["text": "Å: ", "color": "accentText"], ["text": "\#(words)"]]).lineLimit(2)"#, true),
+          +            (#"Text(spans: [["text": "Å: ", "color": "accentText"], ["text": "\#(words)"]]).lineLimit(1)"#, false),
+          +            (#"Text(spans: [["text": "A long title in colour", "color": "accent"], ["text": " continues with another colour"]]).lineLimit(1)"#, false),
+          +            (#"Text("one\ntwo three four five six").lineLimit(1)"#, false)
+          +        ] {
+          +            let e = try open("VStack { \(label) }"), text = type.text(e)
+          +            func ellipsisInk(_ block: TextBlock) -> Ink? {
+          +                guard let at = block.layout.ellipsisAt else { return nil }
+          +                var end = 0
+          +                for span in text.content.spans {
+          +                    end += span.text.utf16.count
+          +                    if at < end { return span.ink }
+          +                }
+          +                return nil
+          +            }
+          +            var previous: TextBlock?, reused = 0
+          +            for step in 0...960 {
+          +                let width = CGFloat(60) + CGFloat(480 - abs(step - 480)) / 4
+          +                let made = type.block(e, text, width: width), expected = fresh.block(e, content: text.content, width: width)
+          +                XCTAssertEqual(lines(e, made, width: width), lines(e, expected, width: width))
+          +                XCTAssertEqual(made.layout.cuts, expected.layout.cuts)
+          +                XCTAssertEqual(ellipsisInk(made), ellipsisInk(expected))
+          +                if made.truncated, previous === made { reused += 1 }
+          +                previous = made
+          +            }
+          +            XCTAssertEqual(reused > 0, canReuse, label)
+          +        }
+          +    }
+          +
+               func testARestyledTextKeepsItsLines() throws {
+                   let e = try open("""
+                   state words = "one two three"
+          diff --git a/Sources/LoomCore/ClusterLine.swift b/Sources/LoomCore/ClusterLine.swift
+          index afb14f5343e08c8edae4470e267266072607e7c1..19032125c351872157db4a9e849e6517761154fb 100644
+          --- a/Sources/LoomCore/ClusterLine.swift
+          +++ b/Sources/LoomCore/ClusterLine.swift
+          @@ -660,6 +660,23 @@
+                   return max(start + 1, NSMaxRange(clusters[max(first, end - 1)].range)) - 1
+               }
+           
+          +    public func widths(keepingEndOf line: Measurer.Line, source: Measurer.Line, token: CGFloat) -> Range<CGFloat>? {
+          +        guard let cut = line.cut, !containsTabs, !isHardBreak.contains(true), token > 0 else { return nil }
+          +        let start = line.characterRange.location, first = index(at: start), hidden = index(at: cut.lowerBound)
+          +        guard first <= hidden, !splitsRun(at: first), let next = clusters[hidden...].firstIndex(where: { !$0.isWhitespace }) else { return nil }
+          +        var low: CGFloat = 0, high: CGFloat = -.leastNonzeroMagnitude
+          +        for i in (first...next).reversed() {
+          +            let advance = clusters[i].advance
+          +            guard advance >= 0 else { return nil }
+          +            if i < hidden { low = (low + advance).nextUp }
+          +            high = (high + advance).nextDown
+          +        }
+          +        low = (low + token).nextUp
+          +        high = min((high + token).nextDown, source.flowWidth)
+          +        guard low < high, suggestedCount(at: start, width: high) < length - start else { return nil }
+          +        return low..<high
+          +    }
+          +
+               public func widths(keeping lines: [NSRange], at width: CGFloat) -> Range<CGFloat>? {
+                   var narrowest = CGFloat.leastNonzeroMagnitude, next = CGFloat.infinity, end = lines.first.map { index(at: $0.location) } ?? 0
+                   for line in lines {
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/ElementText.swift b/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          index 43d59dae65b567436644d40abca9f43bd6ab0390..0aa56def1c7d2d65459c347dcc36ec6c1ef11dcd 100644
+          --- a/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/ElementText.swift
+          @@ -26,7 +26,15 @@
+               }
+           
+               func block(width: CGFloat, make: () -> TextBlock) -> TextBlock {
+          -        if let known = blocks.first(where: { $0.width == width || $0.block.layout.serves(width) }) { return known.block }
+          +        for known in blocks {
+          +            if known.width == width { return known.block }
+          +            let layout = known.block.layout
+          +            guard layout.serves(width) else { continue }
+          +            if !layout.truncated { return known.block }
+          +            if let start = layout.bounds.last?.lowerBound, key.spans.dropLast().reduce(0, { $0 + $1.text.utf8.count }) <= start {
+          +                return known.block
+          +            }
+          +        }
+                   let made = make()
+                   if blocks.count == Self.widthsKept { blocks.removeFirst() }
+                   blocks.append((width, made))
+          PATCH
+          git apply --cached --check --whitespace=error "$RUNNER_TEMP/cuts.patch"
+          bash scripts/unsafe-diff.sh - < "$RUNNER_TEMP/cuts.patch"
+          test -z "$(git status --porcelain)"
+          git worktree add --detach "$(cygpath -am "$RUNNER_TEMP/before")" HEAD
+      - uses: ./.github/actions/setup-ffmpeg
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Package the base in Release and save its binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          cargo --version
+          python -B -m unittest discover -s tools/arena -p test_arena.py
+          bash Devkit/desktop/package.sh
+          mkdir -p "$RUNNER_TEMP/before/Devkit/desktop/dist"
+          cp -R Devkit/desktop/dist/LoomDesktop "$RUNNER_TEMP/before/Devkit/desktop/dist/"
+          git diff --exit-code
+      - name: Apply only the implementation and its test and package the candidate
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --cached --whitespace=error "$RUNNER_TEMP/cuts.patch"
+          git diff --cached --check
+          git diff --cached --stat
+          git restore --worktree -- Devkit/desktop/Sources/LoomDesktop/{Typesetter,ElementText}.swift Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift Sources/LoomCore/ClusterLine.swift
+          test "$(git diff --cached --name-only | wc -l)" -eq 4
+          test "$(git rev-parse :Devkit/desktop/Sources/LoomDesktop/Typesetter.swift)" = 924f2c97bab7d6a6be00ceae3e171bed8e5a73bb
+          test "$(git rev-parse :Devkit/desktop/Tests/LoomDesktopTests/ElementTextTests.swift)" = ce7ef965d779ce772ea564d6473317cdb3e53692
+          test "$(git rev-parse :Sources/LoomCore/ClusterLine.swift)" = 19032125c351872157db4a9e849e6517761154fb
+          test "$(git rev-parse :Devkit/desktop/Sources/LoomDesktop/ElementText.swift)" = 0aa56def1c7d2d65459c347dcc36ec6c1ef11dcd
+          git -c user.name="Loom comparison" -c user.email="comparison@example.invalid" commit -m "Local comparison of chat preview layouts"
+          echo "base $(git rev-parse HEAD^) head $(git rev-parse HEAD)"
+          bash Devkit/desktop/package.sh
+          git diff --exit-code
+      - name: Compare Day and Night pictures on new and repeated widths
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          import sys, subprocess
+          subprocess.run([sys.executable,'-m','pip','install','--only-binary=:all:','Pillow'],check=True)
+          """Compare sequences of adjacent widths with a cold layout at the same destination."""
+          from hashlib import sha256
+          from pathlib import Path
+          import os
+          import subprocess
+          from PIL import Image
+          
+          assert os.environ.get('HOST_KIND') == 'github-hosted'
+          root = Path(os.environ['RUNNER_TEMP'])
+          out = root/'cut-evidence'
+          out.mkdir(exist_ok=True)
+          app = Path('Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe')
+          sample = '''state panel = WIDTH
+          VStack(spacing: 10, alignment: .leading) {
+              Text("Widen").padding(8).background(.accent).color(.accentText).id("more").onTap { panel = panel + 1 }
+              Text("A longer title for an example group conversation").font(size: 14, weight: "semibold").lineLimit(1).frame(width: panel)
+              Text(spans: [["text": "Alex: ", "color": "text"], ["text": "The last stop on the green line is closed for renovations this weekend."]]).font(size: 13).color(.secondary).lineLimit(2).frame(width: panel)
+              Text("Проверка переноса текста в двух строках с числами 123 и эмодзи 👋🏽").font(size: 14).lineLimit(2).frame(width: panel)
+              Text("עברית mixed with words and numbers 12345 تم الاختبار").lineLimit(1).frame(width: panel)
+              Text(spans: [["text": "Change the colour here", "color": "accent"], ["text": " and continue the long line indefinitely"]]).lineLimit(1).frame(width: panel)
+              Rect().fill(.accent).frame(width: panel, height: 3)
+          }.padding(10).background(.background)
+          '''
+          
+          
+          def capture(side, theme, target, warm):
+              start = target - warm
+              file = out/'labels.loom'
+              file.write_text(sample.replace('WIDTH',str(start)),encoding='utf-8')
+              path = out/f'{side}-{theme}-{target}-{warm}.png'
+              program = (Path.cwd() if side == 'head' else root/'before')/app
+              subprocess.run([program,file,'--size','400x400','--scale','1','--theme',theme,
+                              *(['--tap','more']*warm),'--shot',path],cwd=program.parent,check=True,timeout=90)
+              with Image.open(path) as image:
+                  pixels = image.convert('RGBA')
+                  assert pixels.getcolors(32) is None
+                  return sha256(pixels.tobytes()).hexdigest()
+          
+          
+          seen = set()
+          for theme in ('Day','Night'):
+              for target in (121,152,185,213):
+                  hashes = [capture(side,theme,target,warm) for side in ('base','head') for warm in (0,3)]
+                  print('PIXELS',theme,target,*hashes,flush=True)
+                  assert len(set(hashes))==1 and hashes[0] not in seen
+                  seen.add(hashes[0])
+          assert len(seen)==8
+      - name: Run the desktop Arena duel in ABBA order at the full scene dimensions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          """Run the unedited desktop Arena duel on a public Windows runner."""
+          import ctypes as C
+          from ctypes import wintypes as W
+          from hashlib import sha256
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import threading
+          
+          assert os.environ.get('HOST_KIND') == 'github-hosted' and sys.platform == 'win32'
+          head = Path.cwd()
+          base = Path(os.environ['RUNNER_TEMP']) / 'before'
+          evidence = Path(os.environ['RUNNER_TEMP']) / 'cut-evidence'
+          evidence.mkdir(exist_ok=True)
+          client = Path('Devkit/desktop/dist/LoomDesktop')
+          programs = [(root/client/'LoomDesktop.exe').resolve() for root in (base, head)]
+          sizes = {'sidebar-drag-reflow': (1500, 1360), 'window-resize': (1760, 1360)}
+          expected = [subprocess.check_output(['git','rev-parse','HEAD'], cwd=root, text=True).strip() for root in (base, head)]
+          assert expected[0] != expected[1]
+          for name in ('LoomDesktop.exe', 'loom_gpui.dll'):
+              hashes = [sha256((p.parent/name).read_bytes()).hexdigest() for p in programs]
+              print('BINARY',name,*hashes,flush=True)
+              assert (hashes[0] == hashes[1]) == (name == 'loom_gpui.dll')
+          
+          user = C.WinDLL('user32')
+          kernel = C.WinDLL('kernel32')
+          user.SetProcessDPIAware()
+          user.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
+          user.FindWindowW.restype = W.HWND
+          kernel.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+          kernel.OpenProcess.restype = W.HANDLE
+          kernel.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD)]
+          kernel.CloseHandle.argtypes = [W.HANDLE]
+          
+          
+          def app(window):
+              pid = W.DWORD()
+              user.GetWindowThreadProcessId(window, C.byref(pid))
+              process = kernel.OpenProcess(0x1000, False, pid)
+              if not process:
+                  return None
+              try:
+                  buf = C.create_unicode_buffer(4096)
+                  length = W.DWORD(len(buf))
+                  if kernel.QueryFullProcessImageNameW(process,0,buf,C.byref(length)):
+                      return Path(buf.value)
+              finally:
+                  kernel.CloseHandle(process)
+          
+          
+          def watch(stop):
+              recorded = set()
+              while not stop.wait(0.025):
+                  for scene, (width, height) in sizes.items():
+                      handle = user.FindWindowW(None,scene)
+                      if not handle:
+                          continue
+                      h = W.HWND(handle)
+                      r, c = W.RECT(), W.RECT()
+                      if not user.GetClientRect(h,C.byref(c)) or not user.GetWindowRect(h,C.byref(r)):
+                          continue
+                      if not user.IsWindowVisible(h) or c.right < 400 or c.right >= width and c.bottom >= height:
+                          continue
+                      binary = app(h)
+                      if binary not in programs:
+                          continue
+                      w = max(width, c.right) + r.right-r.left-c.right
+                      y = max(height, c.bottom) + r.bottom-r.top-c.bottom
+                      if not user.SetWindowPos(h,None,0,0,w,y,0x0002|0x0004|0x0010|0x0400):
+                          continue
+                      user.GetClientRect(h,C.byref(c))
+                      if (scene,binary) not in recorded:
+                          print('CLIENT',scene,programs.index(binary),c.right,c.bottom,flush=True)
+                          recorded.add((scene,binary))
+          
+          
+          stop = threading.Event()
+          thread = threading.Thread(target=watch,args=(stop,),daemon=True)
+          thread.start()
+          try:
+              subprocess.run([sys.executable,'-B','tools/arena/arena','duel','--backend','desktop',
+                              '--base',base,'--head',head,'--runs','5','--keep',evidence/'reports',
+                              '--json',evidence/'verdict.json',*sizes], check=True,timeout=4600)
+          finally:
+              stop.set()
+              thread.join(3)
+          samples = {}
+          for label, sha in zip(('base','head'),expected):
+              report = json.loads((evidence/'reports'/(label+'.json')).read_bytes())
+              assert report['platform']=='windows' and report['commit']==sha
+              assert set(report['benches']) == set(sizes)
+              samples[label] = {}
+              for bench, entry in report['benches'].items():
+                  print('REPORT', label, bench, json.dumps(entry,separators=(',',':')),flush=True)
+                  assert not entry['failed'] and {'time','memory','cycles'} <= entry['tracks'].keys()
+                  for track, data in entry['tracks'].items():
+                      totals = data['batches']
+                      assert len(totals)>=2 and all(len(batch)==5 for batch in totals)
+                      assert all(0 < number and math.isfinite(number) for batch in totals for number in batch)
+                      if track == 'time':
+                          assert len(data['p95'])==len(totals) and all(len(batch)==5 for batch in data['p95'])
+                      samples[label][bench,track] = len(totals)
+          assert samples['head'] == samples['base']
+          verdict = json.loads((evidence/'verdict.json').read_bytes())
+          print('VERDICT',json.dumps(verdict,separators=(',',':')))
+          assert verdict['rows'] and not verdict['gates'] and not verdict['worse']
+      - name: Exercise the actual text system and compare with fresh layout in XCTest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: Devkit/desktop
+        run: |
+          set -euo pipefail
+          lib=$(find ../gpui/target -type f -name loom_gpui.lib -print -quit)
+          test -n "$lib"
+          export LOOM_HOST_LIBRARY="$(cygpath -am "$(dirname "$lib")")"
+          export PATH="$PWD/dist/LoomDesktop:$PATH"
+          swift test -c release -Xswiftc -enable-testing -debug-info-format none -Xswiftc -use-ld=lld --filter 'TypesetterTests|ElementTextTests' 2>&1 | tee cuts.log
+          grep -F 'testAnEllipsisKeepsItsLineOnlyWhenItsCutAndInkStayTheSame' cuts.log | grep -Ei 'passed|succeeded'
+          grep -E 'Executed [1-9][0-9]* tests?, with 0 failures?' cuts.log
