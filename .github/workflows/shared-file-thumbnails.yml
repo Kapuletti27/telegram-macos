@@ -41,6 +41,7 @@ jobs:
               findings = {}
               for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
                   extra = ['--base','f6635d616b7302c0a7535729628f8c275180f645'] if name=='lint-native-ui' else []
+                  if name=='lint-swift-size': extra = ['--top','0']
                   p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
                   print('LINT',revision[:8],name,p.returncode, flush=True)
                   if p.returncode:
@@ -53,6 +54,9 @@ jobs:
           after, new = run('5ec4e9323b088d8d4d3482927ccba7d8ba105896')
           assert before['total'] - after['total'] == 11
           assert before['units']['packages/PlatformServices:sources'] - after['units']['packages/PlatformServices:sources'] == 11
+          assert before['grown']==after['grown'] and before['new']==after['new']
+          assert before['units'].keys()==after['units'].keys()
+          assert all(n <= before['units'][key] for key,n in after['units'].items())
           fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
           print('NEW FINDINGS',fresh)
           assert not fresh
