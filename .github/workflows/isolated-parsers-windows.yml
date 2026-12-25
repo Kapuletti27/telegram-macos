@@ -1,4 +1,4 @@
-name: Reference pixels from Apple ImageIO on Intel
+name: Check packed TIFF samples and page order with Apple ImageIO
 on:
   push:
     branches: [experiment/tiff-scan-check]
@@ -6,68 +6,96 @@ permissions: {}
 jobs:
   reference:
     if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
-    runs-on: macos-15-intel
-    timeout-minutes: 8
+    runs-on: macos-latest
+    timeout-minutes: 6
     steps:
-      - name: Ask ImageIO for the sRGB pixels of each generated four-pixel file
+      - name: Generate TIFF images and read the five pixels in each page
         shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           sw_vers
           swift --version
+          python3 - <<'PY'
+          """Create tiny ordinary TIFF controls, packed samples and multi-page cases."""
+          import struct
+          from pathlib import Path
+          
+          def tiff(order, bits, channels, subfiles):
+              def pack(fmt,*v):
+                  return struct.pack(order+fmt,*v)
+              out=bytearray((b'II' if order=='<' else b'MM')+pack('HI',42,8))
+              for page,subfile in enumerate(subfiles):
+                  at=len(out)
+                  ceiling=(1<<bits)-1
+                  values=[0,1,ceiling//2,ceiling-1,ceiling] if len(subfiles)==1 else [10*(page+1)]*5
+                  if channels==3:
+                      values=[s for x in values for s in (x,ceiling-x,x)]
+                  if bits in (8,16):
+                      raw=pack(('B' if bits==8 else 'H')*len(values),*values)
+                  else:
+                      seq=''.join(f'{x:0{bits}b}' for x in values)
+                      raw=int(seq+'0'*(-len(seq)%8),2).to_bytes((len(seq)+7)//8,'big')
+                  after=at+2+11*12+4
+                  raster=after+(6 if channels==3 else 0)
+                  end=raster+len(raw)+(len(raw)%2)
+                  out+=pack('H',11)
+                  tags=[(254,4,1,subfile),(256,3,1,5),(257,3,1,1),(258,3,channels,after if channels==3 else bits),
+                        (259,3,1,1),(262,3,1,2 if channels==3 else 1),(273,4,1,raster),(277,3,1,channels),
+                        (278,4,1,1),(279,4,1,len(raw)),(284,3,1,1)]
+                  for tag,kind,n,value in tags:
+                      out+=pack('HHI',tag,kind,n)
+                      out+=pack('HH',value,0) if kind==3 and n==1 else pack('I',value)
+                  out+=pack('I',end if page+1<len(subfiles) else 0)
+                  if channels==3:
+                      out+=pack('HHH',bits,bits,bits)
+                  assert len(out)==raster
+                  out+=raw+bytes(len(raw)%2)
+              return out
+          
+          folder=Path('reference')
+          folder.mkdir(exist_ok=True)
+          for name,order in [('le','<'),('be','>')]:
+              for bits in (8,10,12,14,16):
+                  for channels in (1,3):
+                      (folder/f'{name}-{bits}-{channels}.tif').write_bytes(tiff(order,bits,channels,[0]))
+          for name,flags in [('plain',[0,0,0]),('first',[1,0,0]),('middle',[0,1,0]),('last',[0,0,1]),('mask',[0,4,0]),('only',[1])]:
+              (folder/f'pages-{name}.tif').write_bytes(tiff('<',8,1,flags))
+          PY
           cat > "$RUNNER_TEMP/Reference.swift" <<'SWIFT'
           import CoreGraphics
           import Foundation
           import ImageIO
-
-          let samples: [(String, String)] = [
-              ("TIFF-8-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAAACA4i3I1fD/AAA="),
-              ("TIFF-8-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/AOLVAAAt8AA="),
-              ("TIFF-8-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAAAAAACAgADiAC3IyADVAPD//wAAAAA="),
-              ("TIFF-8-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAICAyMj//wAA4gDVAAAAAAAtAPAAAAA="),
-              ("TIFF-9-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAgICAYq3IVXD/gIA="),
-              ("TIFF-9-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/gGJVgICtcIA="),
-              ("TIFF-9-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAACAAIAAgABiAK0AyABVAHAA/wCAAIA="),
-              ("TIFF-9-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAIAAyAD/AIAAYgBVAIAAgACtAHAAgAA="),
-              ("PSD-3-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAMAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
-              ("PSD-3-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAMAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
-              ("PSD-7-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAcAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
-              ("PSD-7-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAcAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
-              ("BMP-core-8", "Qk0eAwAAAAAAABoDAAAMAAAABAABAAEACAAAAP8A/wD/AACAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQID"),
-              ("BMP-core-24", "Qk0mAAAAAAAAABoAAAAMAAAABAABAAEAGAAAAP8A/wD/AACAgIA="),
-          ]
-
-          func read(_ text: String) -> [UInt8]? {
-              guard let bytes = Data(base64Encoded: text),
-                    let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                    image.width == 4, image.height == 1,
-                    let srgb = CGColorSpace(name: CGColorSpace.sRGB),
-                    let context = CGContext(data: nil, width: 4, height: 1, bitsPerComponent: 8, bytesPerRow: 16,
-                        space: srgb, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
-              else { return nil }
-              context.setBlendMode(.copy)
-              context.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 1))
-              guard let pixels = context.makeImage()?.dataProvider?.data else { return nil }
-              return Array(pixels as Data)
-          }
-
-          let target: [UInt8] = [0,0,0,255,82,132,32,255,14,216,222,255,255,255,255,255]
+          
+          let folder = URL(fileURLWithPath: "reference", isDirectory: true)
+          let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+          precondition(files.count == 26)
           var controls = 0
-          for (name, sample) in samples {
-              guard let values = read(sample) else {
-                  print("unreadable", name)
+          for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+              let name = file.lastPathComponent
+              guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else {
+                  print("REF rejected", name)
                   continue
               }
-              precondition(values.count == 16)
-              if name.hasPrefix("TIFF-") {
-                  let error = zip(values, target).map { abs(Int($0) - Int($1)) }.max() ?? 255
-                  print("reference", name, values, "max difference", error)
-              } else {
-                  print("control", name, values)
-                  if name == "PSD-3-8" && values[0] >= 250 && values[5] >= 250 && values[10] >= 250 { controls += 1 }
+              let count = CGImageSourceGetCount(source)
+              print("REF pages", name, count)
+              for i in 0..<count {
+                  guard let image = CGImageSourceCreateImageAtIndex(source, i, nil),
+                        image.width == 5, image.height == 1,
+                        let space = CGColorSpace(name: CGColorSpace.sRGB),
+                        let context = CGContext(data: nil, width: 5, height: 1, bitsPerComponent: 8, bytesPerRow: 20,
+                                                space: space, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+                  else {
+                      print("REF no image", name, i)
+                      continue
+                  }
+                  context.setBlendMode(.copy)
+                  context.draw(image, in: CGRect(x: 0, y: 0, width: 5, height: 1))
+                  guard let bytes = context.makeImage()?.dataProvider?.data else { continue }
+                  let rgba = Array(bytes as Data)
+                  print("REF pixel", name, i, image.bitsPerComponent, rgba)
+                  if name.contains("-8-") && rgba.count >= 20 && rgba[0] < 5 && rgba[16] > 250 { controls += 1 }
               }
           }
-          precondition(controls == 1)
+          precondition(controls == 4)
           SWIFT
           swift "$RUNNER_TEMP/Reference.swift"
