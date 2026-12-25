@@ -1,102 +1,73 @@
-name: TIFF Lab colours through the isolated picture helper
-
+name: Reference pixels from Apple ImageIO
 on:
   push:
     branches: [experiment/tiff-scan-check]
-
-permissions:
-  contents: read
-
+permissions: {}
 jobs:
-  tiff:
-    if: github.repository == 'Kapuletti27/telegram-macos'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    timeout-minutes: 35
-    env:
-      SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  reference:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: macos-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 58a895688b3276bb974428e94795eb8a92d90f10
-          persist-credentials: false
-          fetch-depth: 3
-      - name: Verify candidate and check out the recorded Loom dependency
+      - name: Ask ImageIO for the sRGB pixels of each generated four-pixel file
         shell: bash
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD~2)" = 38f434dca715648e33f893c585f59ca65dbbe8c9
-          git diff --check HEAD~2 HEAD
-          git diff --stat HEAD~2 HEAD
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFLab.swift)" = 3fb669ea861667753da317cf63a908c697b2a9a8
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFPicture.swift)" = 47bbb106e100701af321b5ed62f98bb248584250
-          test "$(git rev-parse HEAD:packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests/TIFFPictureTests.swift)" = 95b35567aeec6bd9a67c6bb49201e8eca90976f3
-          git config --local submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
-          git submodule update --init --depth 1 -- packages/Loom
-          git -C packages/Loom rev-parse HEAD
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-      - name: Run the TIFF suite and pass two Lab colour fixtures through the client
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "$RUNNER_OS" = Windows ]; then
-            py=python
-            args=()
-            export TIFF_BASH="$(cygpath -am /usr/bin/bash.exe)"
-            python -X utf8 -B - <<'PY'
-          import os
-          from pathlib import Path
-          shell = Path(os.environ["TIFF_BASH"])
-          assert shell.is_file() and shell.name == "bash.exe"
-          script = Path("tools/test-linux-parsers")
-          source = script.read_text(encoding="utf-8")
-          before = 'subprocess.run(["bash", str(ROOT / "core-xprojects" / "loom-media" / "build.sh")], check=True)'
-          after = 'subprocess.run([os.environ["TIFF_BASH"], "core-xprojects/loom-media/build.sh"], cwd=ROOT, check=True)'
-          assert source.count(before) == 1
-          script.write_text(source.replace(before, after), encoding="utf-8")
-          print("Using Git for Windows rather than the WSL launcher:", shell)
-          PY
-          else
-            py=python3
-            docker pull --quiet "$SWIFT_IMAGE"
-            args=(--prefix "docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume $PWD:$PWD --workdir $PWD $SWIFT_IMAGE")
-          fi
-          "$py" -X utf8 -B tools/lint-swift-size --top 0
-          "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeTIFFTests "${args[@]}"
-          "$py" -X utf8 -B - <<'PY'
-          from pathlib import Path
-          path = Path("packages/ImageDecodeXPC/Tests/ImageDecodeProcessTests/ImageDecodeProcessTests.swift")
-          source = path.read_text(encoding="utf-8")
-          marker = "    func testAFaxWithUnequalResolutionGetsItsShape()"
-          assert source.count(marker) == 1
-          test = """    func testLabColorInTheIsolatedHelper() throws {
-                  let client = makeClient()
-                  let expected: [UInt8] = [0, 0, 0, 255, 82, 132, 32, 255, 14, 216, 222, 255, 255, 255, 255, 255]
-                  for file in [
-                      "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAAACA4i3I1fD/AAA=",
-                      "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAIAAyAD/AIAAYgBVAIAAgACtAHAAgAA="
-                  ] {
-                      let input = try XCTUnwrap(Data(base64Encoded: file))
-                      let result = try XCTUnwrap(decode(client, input).result)
-                      XCTAssertEqual(result.typeIdentifier, "public.tiff")
-                      XCTAssertEqual([result.raster?.width, result.raster?.height], [4, 1])
-                      let actual = try XCTUnwrap(result.raster?.pixels?.premultipliedRGBA)
-                      XCTAssertEqual(actual.count, expected.count)
-                      for (found, target) in zip(actual, expected) {
-                          XCTAssertLessThanOrEqual(abs(Int(found) - Int(target)), 1)
-                      }
-                  }
-              }
+          set -eu
+          sw_vers
+          swift --version
+          cat > "$RUNNER_TEMP/Reference.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          import ImageIO
 
-          """
-          path.write_text(source.replace(marker, test + marker), encoding="utf-8")
-          PY
-          "$py" -X utf8 -B tools/test-linux-parsers ImageDecodeProcessTests "${args[@]}" | tee tiff-process.log
-          grep -F 'testLabColorInTheIsolatedHelper' tiff-process.log || grep -r -F -l --include='*.xml' 'testLabColorInTheIsolatedHelper' .build
+          let samples: [(String, String)] = [
+              ("TIFF-8-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAAACA4i3I1fD/AAA="),
+              ("TIFF-8-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/AOLVAAAt8AA="),
+              ("TIFF-8-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACAAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAAAAAACAgADiAC3IyADVAPD//wAAAAA="),
+              ("TIFF-8-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAgAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAICAyMj//wAA4gDVAAAAAAAtAPAAAAA="),
+              ("TIFF-9-8-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAAAgICAYq3IVXD/gIA="),
+              ("TIFF-9-8-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAACAAIAAgAAACkAAAAqAAAAKwAAAAEAAAABAAAAAQAgMj/gGJVgICtcIA="),
+              ("TIFF-9-16-packed", "SUkqAAgAAAAKAAABAwABAAAABAAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAACQAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAGAAAABwBAwABAAAAAQAAAAAAAAAQABAAEAAAAACAAIAAgABiAK0AyABVAHAA/wCAAIA="),
+              ("TIFF-9-16-planes", "TU0AKgAAAAgACgEAAAMAAAABAAQAAAEBAAMAAAABAAEAAAECAAMAAAADAAAAhgEDAAMAAAABAAEAAAEGAAMAAAABAAkAAAERAAQAAAADAAAAjAEVAAMAAAABAAMAAAEWAAMAAAABAAEAAAEXAAQAAAADAAAAmAEcAAMAAAABAAIAAAAAAAAAEAAQABAAAACkAAAArAAAALQAAAAIAAAACAAAAAgAAIAAyAD/AIAAYgBVAIAAgACtAHAAgAA="),
+              ("PSD-3-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAMAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
+              ("PSD-3-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAMAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
+              ("PSD-7-8", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAIAAcAAAAAAAAAAAAAAAAAAP8AAIAA/wCAAAD/gA=="),
+              ("PSD-7-16", "OEJQUwABAAAAAAAAAAMAAAABAAAABAAQAAcAAAAAAAAAAAAAAAAAAP//AAAAAICAAAD//wAAgIAAAAAA//+AgA=="),
+              ("BMP-core-8", "Qk0eAwAAAAAAABoDAAAMAAAABAABAAEACAAAAP8A/wD/AACAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQID"),
+              ("BMP-core-24", "Qk0mAAAAAAAAABoAAAAMAAAABAABAAEAGAAAAP8A/wD/AACAgIA="),
+          ]
+
+          func read(_ text: String) -> [UInt8]? {
+              guard let bytes = Data(base64Encoded: text),
+                    let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                    image.width == 4, image.height == 1,
+                    let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+                    let context = CGContext(data: nil, width: 4, height: 1, bitsPerComponent: 8, bytesPerRow: 16,
+                        space: srgb, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+              else { return nil }
+              context.setBlendMode(.copy)
+              context.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 1))
+              guard let pixels = context.makeImage()?.dataProvider?.data else { return nil }
+              return Array(pixels as Data)
+          }
+
+          let target: [UInt8] = [0,0,0,255,82,132,32,255,14,216,222,255,255,255,255,255]
+          var controls = 0
+          for (name, sample) in samples {
+              guard let values = read(sample) else {
+                  print("unreadable", name)
+                  continue
+              }
+              precondition(values.count == 16)
+              if name.hasPrefix("TIFF-") {
+                  let error = zip(values, target).map { abs(Int($0) - Int($1)) }.max() ?? 255
+                  print("reference", name, values, "max difference", error)
+              } else {
+                  print("control", name, values)
+                  if name == "PSD-3-8" && values[0] >= 250 && values[5] >= 250 && values[10] >= 250 { controls += 1 }
+              }
+          }
+          precondition(controls == 1)
+          SWIFT
+          swift "$RUNNER_TEMP/Reference.swift"
