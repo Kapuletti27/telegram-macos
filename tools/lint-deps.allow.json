@@ -313,6 +313,8 @@
   "CodeHighlightServer -> IsolatedProcess": "Serves code highlighting over the sandboxed process helper backend on Linux and Windows",
   "LoomCompilerServer -> IsolatedXPC": "The helper runs in the shared XPC helper adapter instead of its own listener",
   "LoomCompilerServer -> IsolatedProcess": "The helper runs in the shared process helper adapter on Linux and Windows",
+  "LoomAssetContract -> LoomAssetWire": "Checks the asset operation, request ID, generation and payload bounds on both sides of the process boundary",
+  "LoomAssetContract -> PlatformServices": "Shares the IsolatedHelper descriptor and time limits without linking the service to LoomAssetClient or LoomCore",
   "LoomAssetHelper -> LoomAssetClient": "Gives the shared asset client a transport over IsolatedService",
   "LoomAssetHelper -> PlatformServices": "The asset and signature operations, their limits, helper names and clients are declared over IsolatedService",
   "IsolatedXPC -> BoundedMemory": "Large helper replies travel in one IOSurface with checked bounds",
