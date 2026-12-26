@@ -72,3 +72,20 @@ The grouped driver checks the actual changed path of the executable, all probe m
 Warm build: 233.068 s, no tracked output changes. Both completed edit families invalidated the four fingerprints (DocumentFastService, DocumentService, LoomAssetService, LoomCompileService). Each marker reached the actual `Telegram.exe` and disappeared upon the corresponding completed undo. No final source/fingerprint restoration summary for the interrupted third cycle and no third edit observation. Neither run should be pooled with another revision or worker; no before/after optimization or client speedup was measured.
 
 The observed time budget explains why the old serial schedule did not fit: setup and first warm build ended about 142 minutes into the job, then the two public edits plus undos alone consumed 122 minutes, with two private edit/undo pairs about 63 minutes. A separate worker per family with three consecutive edits (distinct public interface names) plus one final undo and three controls changes the protocol, not the candidate source. Report each worker independently and do not treat the sequential edit series as a set of independent clean-tree changes. The grouped driver and log checker passed all 15 synthetic unit tests; these are not timing data.
+
+### Grouped Windows x64: completed private-body family
+
+[51966769797, private job 160672226991](https://github.com/Kapuletti27/Loom/actions/runs/51966769797/job/160672226991) concluded **success**. The full unmodified TelegramHost was built first. Client `cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c`, Loom `57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167`, workflow `7987fca0b31f78b365d9d339141fb41f0994c526`, driver `ff768d43616921dba49d55958d731f5e34b702f2`. Windows Server 2022 Datacenter x64, GitHub-hosted AMD EPYC 9V45 (2 exposed cores, 4 logical processors, approximately 16 GiB RAM), Swift 6.4.4 NoAsserts, four build jobs, debug client. This is the untouched dependency layout, not a before/after optimization.
+
+| Step | Run 1 seconds | Run 2 seconds | Run 3 seconds | Median (range), seconds | App object / all changed paths | Helper all changed paths |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| Warm | 130.699 | — | — | — | 0 / 0 | 0 |
+| Unchanged control | 98.574 | 99.352 | 98.835 | 98.835 (98.574–99.352) | 0 / 0 | 0, 0, 0 |
+| Private body edit | 516.725 | 503.446 | 501.990 | 503.446 (501.990–516.725) | 4 / 7 each | 11, 7, 7 |
+| Final undo | 511.663 | — | — | — | 4 / 7 | 9 |
+
+The edits were sequential on the same worker (different private markers, one undo). All three edited markers reached the same actual `Telegram.exe` under TelegramHost's Debug-windows-x86_64 Products directory; the final undo removed them, restored the source and fingerprints, and relinked the application. All three edits and the undo invalidated DocumentFastService, DocumentService, LoomAssetService and LoomCompileService. Every edit changed three app executable paths (Telegram.exe, loom-plans.exe, loom-screens.exe) and four app object paths; controls changed none. The inventories stayed at 17,198 app and 4,573 helper paths. These are observed changed output paths, not compiler-command counts.
+
+[Eight verified records and checked summary](grouped-private-51966769797.json): the pinned analyzer at [bb3ba648](https://github.com/Kapuletti27/telegram-macos/blob/bb3ba648b1cb23aecdb0bd34e548697b9bab8947/experiments/4163/check_host_log.py) accepted the **entire successful job log**, all 8 ordered records, their 8 identical JSONL cleanup copies, final restoration and timing summary. The 15 synthetic driver/analyzer tests also pass locally.
+
+The separate [public group 160672226800](https://github.com/Kapuletti27/Loom/actions/runs/51966769797/job/160672226800) failed during the initial full build (Touch LoomStore_LoomDeveloperBridge.bundle and SwiftCompile returned nonzero); no timed public samples. Investigate the actual build failure before retrying only that family. Do not infer an app speedup or compare these private timings to older workers, the helper-only split, or unfinished public measurements. No client runtime performance was measured.

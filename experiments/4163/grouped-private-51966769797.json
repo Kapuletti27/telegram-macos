@@ -1,0 +1,567 @@
+{
+  "job": "https://github.com/Kapuletti27/Loom/actions/runs/51966769797/job/160672226991",
+  "conclusion": "success",
+  "group": "private",
+  "client": "cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c",
+  "loom": "57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167",
+  "workflow": "7987fca0b31f78b365d9d339141fb41f0994c526",
+  "driver": "ff768d43616921dba49d55958d731f5e34b702f2",
+  "analyzer": "bb3ba648b1cb23aecdb0bd34e548697b9bab8947",
+  "checked_cleanup_copies": 8,
+  "observations": "output paths with changed mtime_ns or size",
+  "trace": false,
+  "commands_counted": false,
+  "samples": [
+    {
+      "case": "warm",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 130.699,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17198,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "control",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 98.574,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17198,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "control",
+      "cycle": 2,
+      "jobs": 4,
+      "seconds": 99.352,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17198,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "control",
+      "cycle": 3,
+      "jobs": 4,
+      "seconds": 98.835,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17198,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "private",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 516.725,
+      "evidence": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17198,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 11,
+        "removed": 0,
+        "executables": 7,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans.exe",
+          "AppDataPlugin.exe",
+          "LoomPlans.exe"
+        ]
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "private",
+      "cycle": 2,
+      "jobs": 4,
+      "seconds": 503.446,
+      "evidence": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17198,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 7,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 2,
+        "by_target": {
+          "LoomCore": 1
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans.exe"
+        ]
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "private",
+      "cycle": 3,
+      "jobs": 4,
+      "seconds": 501.99,
+      "evidence": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17198,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 7,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 2,
+        "by_target": {
+          "LoomCore": 1
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans.exe"
+        ]
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    },
+    {
+      "case": "undo-private",
+      "cycle": 0,
+      "jobs": 4,
+      "seconds": 511.663,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17198,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 4573,
+        "changed": 9,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans.exe"
+        ]
+      },
+      "verified_exe": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+    }
+  ],
+  "final": {
+    "summary": {
+      "control": {
+        "n": 3,
+        "median": 98.835,
+        "low": 98.574,
+        "high": 99.352
+      },
+      "private": {
+        "n": 3,
+        "median": 503.446,
+        "low": 501.99,
+        "high": 516.725
+      },
+      "undo-private": {
+        "n": 1,
+        "median": 511.663,
+        "low": 511.663,
+        "high": 511.663
+      }
+    },
+    "restored": true,
+    "stamps_restored": true
+  },
+  "checked_summary": {
+    "client": "cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c",
+    "loom": "57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167",
+    "jobs": 4,
+    "results": {
+      "control": {
+        "n": 3,
+        "median": 98.835,
+        "low": 98.574,
+        "high": 99.352,
+        "evidence": [
+          "absent",
+          "absent",
+          "absent"
+        ],
+        "changed_stamps": [
+          [],
+          [],
+          []
+        ],
+        "changed_paths": {
+          "app": {
+            "objects": [
+              0,
+              0,
+              0
+            ],
+            "modules": [
+              0,
+              0,
+              0
+            ],
+            "executables": [
+              0,
+              0,
+              0
+            ],
+            "libraries": [
+              0,
+              0,
+              0
+            ]
+          },
+          "helpers": {
+            "objects": [
+              0,
+              0,
+              0
+            ],
+            "modules": [
+              0,
+              0,
+              0
+            ],
+            "executables": [
+              0,
+              0,
+              0
+            ],
+            "libraries": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      "private": {
+        "n": 3,
+        "median": 503.446,
+        "low": 501.99,
+        "high": 516.725,
+        "evidence": [
+          "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+          "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+          "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe"
+        ],
+        "changed_stamps": [
+          [
+            "DocumentFastService",
+            "DocumentService",
+            "LoomAssetService",
+            "LoomCompileService"
+          ],
+          [
+            "DocumentFastService",
+            "DocumentService",
+            "LoomAssetService",
+            "LoomCompileService"
+          ],
+          [
+            "DocumentFastService",
+            "DocumentService",
+            "LoomAssetService",
+            "LoomCompileService"
+          ]
+        ],
+        "changed_paths": {
+          "app": {
+            "objects": [
+              4,
+              4,
+              4
+            ],
+            "modules": [
+              0,
+              0,
+              0
+            ],
+            "executables": [
+              3,
+              3,
+              3
+            ],
+            "libraries": [
+              0,
+              0,
+              0
+            ]
+          },
+          "helpers": {
+            "objects": [
+              4,
+              2,
+              2
+            ],
+            "modules": [
+              0,
+              0,
+              0
+            ],
+            "executables": [
+              7,
+              5,
+              5
+            ],
+            "libraries": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      "undo-private": {
+        "n": 1,
+        "median": 511.663,
+        "low": 511.663,
+        "high": 511.663,
+        "evidence": [
+          "absent"
+        ],
+        "changed_stamps": [
+          [
+            "DocumentFastService",
+            "DocumentService",
+            "LoomAssetService",
+            "LoomCompileService"
+          ]
+        ],
+        "changed_paths": {
+          "app": {
+            "objects": [
+              4
+            ],
+            "modules": [
+              0
+            ],
+            "executables": [
+              3
+            ],
+            "libraries": [
+              0
+            ]
+          },
+          "helpers": {
+            "objects": [
+              4
+            ],
+            "modules": [
+              0
+            ],
+            "executables": [
+              5
+            ],
+            "libraries": [
+              0
+            ]
+          }
+        }
+      }
+    }
+  }
+}
