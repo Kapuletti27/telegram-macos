@@ -1,0 +1,86 @@
+name: Voice blob playback
+on:
+  push:
+    branches: [experiment/voice-blob-playback]
+permissions:
+  contents: read
+jobs:
+  playback:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 5c2ad07bb63b2ac8ee410668f290f7cc15cd9420
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "45d55c4a5b7f386f69015749c4e1f45e26ecdf1c"
+          git diff --check HEAD^ HEAD
+          git diff --shortstat HEAD^ HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD^ HEAD
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: runner.os == 'macOS'
+        run: |
+          if [[ -d /Applications/Xcode_26.2.app ]]; then
+            sudo xcode-select --switch /Applications/Xcode_26.2.app
+          fi
+          xcrun --find metal || xcodebuild -downloadComponent MetalToolchain
+      - name: Focus SwiftPM on the actual core and UI dependencies and voice tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          cat >> Package.swift <<'SWIFT'
+
+          let voiceTargets: Set<String> = [
+              "LoomUI", "LoomCore", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomNavigation",
+              "LoomGeometry", "LoomLayoutPlans", "LoomPlans", "loom-plans", "LoomSpelling",
+              "LoomGlassHosting", "LoomAtomic", "LoomCompiler", "LoomTiledImport", "LoomAsepriteImport",
+              "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes"
+          ]
+          package.products = [.library(name: "LoomUI", targets: ["LoomUI"])]
+          package.targets.removeAll { !voiceTargets.contains($0.name) }
+          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore"], sources: ["VoiceBlobModelTests.swift"]))
+          package.targets.append(.testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore"],
+              sources: ["VoiceBlobPlaybackTests.swift", "VoiceBlobCyclesTests.swift"],
+              swiftSettings: portableOnly ? [.define("LOOM_PORTABLE")] : []))
+          #if os(macOS)
+          package.targets.append(.testTarget(name: "LoomUITests", dependencies: ["LoomCompiler", "LoomUI"], sources: ["VoiceBlobTests.swift"]))
+          #endif
+          SWIFT
+          swift package dump-package > /dev/null
+      - name: Run VoiceBlob suites before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-j 4)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-Xlinker /STACK:8388608)
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            flags+=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          for rev in HEAD^ HEAD; do
+            echo "Testing $(git rev-parse "$rev")"
+            git restore --source="$rev" --worktree -- Sources/LoomCore/VoiceBlob.swift Sources/LoomUI/Portable/VoiceBlobPlayback.swift Tests/LoomTests/VoiceBlobModelTests.swift
+            swift test "${flags[@]}" --filter VoiceBlob 2>&1 | tee voice-tests.log
+            for suite in VoiceBlobModelTests VoiceBlobCyclesTests VoiceBlobPlaybackTests; do
+              grep -q "$suite.*passed" voice-tests.log
+            done
+            if [[ "$RUNNER_OS" == macOS ]]; then grep -q 'VoiceBlobTests.*passed' voice-tests.log; fi
+          done
+          git diff --exit-code HEAD -- Sources Tests
