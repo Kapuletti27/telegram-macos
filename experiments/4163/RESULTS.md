@@ -1,0 +1,36 @@
+# What a Loom change rebuilds on Windows x64
+
+[Task 4163](https://github.com/TelegramMessenger/telegram-macos/issues/4163#issuecomment-8086521137) · 26 December 2026
+
+## Decision
+
+Keep the current dependency for now. Extracting the asset service contract made the two helpers together 3.19% faster on a private body change but 10.21% slower on a public method. The public edit cost an extra 103.55 s by the difference of medians. All three public edits took longer. Nothing here establishes a speedup for Telegram.exe.
+
+## Running the helpers in order
+
+[Job and logs](https://github.com/Kapuletti27/Loom/actions/runs/51916605176/job/160513861512) · [Measurement driver](https://github.com/Kapuletti27/telegram-macos/blob/57e24dad9c5187dd12f8aafbc29db71844e22491/experiments/4163/pair_bench.py) · [Change under test](https://github.com/Kapuletti27/telegram-macos/compare/814f749428b206e370756f23bbe8df62986d4e2d...bb70614e4df1ba80a7cb2ff070b1dba0fe0d4f54)
+
+Windows Server 2022 x64 on one hosted AMD EPYC 7763 worker with 2 cores, 4 threads and 16 GiB. No concurrent workload of mine. Swift 6.4.4 NoAsserts, Release, no manifest cache. Loom 57fc184e. Each checkout shared one build folder between LoomAssetService and LoomCompileService. The checkout that went first alternated. Cells show the median and range of three warm runs, in seconds. Times include input fingerprinting.
+
+| Change | Base 814f7494 | Split bb70614e | Change in median |
+|---|---:|---:|---:|
+| None | 14.3584 (14.2987–14.6976) | 14.6318 (14.6007–14.7044) | +1.90% |
+| Private body | 506.3954 (505.6038–513.0713) | 490.2479 (489.6030–495.4461) | −3.19% |
+| Public method | 1014.0542 (1011.6043–1021.0144) | 1117.6082 (1117.1892–1126.5086) | +10.21% |
+
+The number of links went from three to two, but Core still compiled once per edit. Its compilation moved from the first service to the second. With the public change, LoomCompileService alone took 1102.5–1111.8 seconds in the split version. One cold run per checkout took 1263.49 and 1348.44 s respectively.
+
+Checked all 30 builds against their JSONL echoes, the alternating order, component times, link counts, input fingerprints, public markers and summaries. The private probe checks build activity. The public marker reached each rebuilt executable and disappeared on undo. A separate change to the asset server rebuilt it even with the split. The original input fingerprints returned after each group was undone, and the final source checks passed.
+
+[The single-service prototype](https://github.com/Kapuletti27/Loom/actions/runs/51921177117/job/160528509981) reduced the private edit from 298.786 to 6.548 seconds on a different baseline. It omits the next service that still needs Core. Its times cannot be added to or subtracted from the table above.
+
+## Full application baselines
+
+The [original](https://github.com/Kapuletti27/Loom/actions/runs/51919446852/job/160522965445) and [updated](https://github.com/Kapuletti27/Loom/actions/runs/51927632212/job/160549174629) clients have different revisions, build layouts and workers. Neither has the split. Analyze each successful job separately using its complete plain-text job log with timestamps.
+
+```sh
+python -B -m unittest discover -s experiments/4163 -p test_check_host_log.py
+python -B experiments/4163/check_host_log.py JOB.log
+```
+
+Check the job conclusion in Actions separately. A partial log or an interrupted series cannot support a three-run comparison. The counters are output paths whose size or modification time changed. They do not count compiler invocations. An object marker proves less than an executable marker, so the report preserves the exact path.
