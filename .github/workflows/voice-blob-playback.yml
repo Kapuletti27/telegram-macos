@@ -25,6 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^)" = "45d55c4a5b7f386f69015749c4e1f45e26ecdf1c"
+          test "$(git rev-parse HEAD)" = "5c2ad07bb63b2ac8ee410668f290f7cc15cd9420"
           git diff --check HEAD^ HEAD
           git diff --shortstat HEAD^ HEAD -- '*.swift'
           bash scripts/unsafe-diff.sh HEAD^ HEAD
@@ -78,6 +79,7 @@ jobs:
             echo "Testing $(git rev-parse "$rev")"
             git restore --source="$rev" --worktree -- Sources/LoomCore/VoiceBlob.swift Sources/LoomUI/Portable/VoiceBlobPlayback.swift Tests/LoomTests/VoiceBlobModelTests.swift
             swift test "${flags[@]}" --filter VoiceBlob 2>&1 | tee voice-tests.log
+            grep -q "testAnIdleBlobKeepsItsLevelAndNeedsNoFrames.*passed" voice-tests.log
             for suite in VoiceBlobModelTests VoiceBlobCyclesTests VoiceBlobPlaybackTests; do
               grep -q "$suite.*passed" voice-tests.log
             done
