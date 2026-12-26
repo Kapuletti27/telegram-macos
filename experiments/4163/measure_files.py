@@ -24,6 +24,7 @@ HOST = Path("packages/TelegramHost")
 SUFFIXES = {".o": "objects", ".obj": "objects", ".swiftmodule": "modules",
             ".exe": "executables", ".dll": "libraries"}
 PINS = {m.CLIENT: m.LOOM,
+        "cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c": "57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167",
         "814f749428b206e370756f23bbe8df62986d4e2d": "57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167",
         "bb70614e4df1ba80a7cb2ff070b1dba0fe0d4f54": "57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167"}
 
