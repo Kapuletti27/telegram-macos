@@ -1,0 +1,205 @@
+name: Windows x64 rebuild after a Loom edit with unmodified TelegramHost
+on:
+  push:
+    branches: [experiment/host-stage-4163-windows]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  GIT_CONFIG_COUNT: '4'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: 'true'
+  GIT_CONFIG_KEY_3: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_3: 'git@github.com:'
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [private, public]
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Record the hosted machine
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          if ($env:KIND -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Need hosted x64' }
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors,NumberOfCores
+          Get-CimInstance Win32_ComputerSystem | Format-List TotalPhysicalMemory
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+          if ((Test-Path 'D:/t') -or (Test-Path 'D:/e')) { throw 'Need a clean worker' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: __DRIVER_SHA__
+          persist-credentials: false
+          sparse-checkout: |
+            experiments/4163
+      - name: Exercise the measurement driver on controlled inputs
+        run: python -B -m unittest discover -s experiments/4163 -v
+      - name: Prepare NASM and Meson on the hosted machine
+        shell: pwsh
+        run: |
+          function Find-NasmExecutable {
+            $command = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue
+            if ($command) { return $command.Source }
+            foreach ($path in @(
+              (Join-Path $env:ProgramFiles 'NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'bin\NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'NASM\nasm.exe'),
+              (Join-Path $env:ChocolateyInstall 'bin\nasm.exe')
+            )) {
+              if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+            }
+          }
+          $nasm = Find-NasmExecutable
+          if (-not $nasm) {
+            choco install nasm --version=2.16.03 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            $nasm = Find-NasmExecutable
+          }
+          if (-not $nasm) { throw 'NASM executable is missing' }
+          Split-Path -Parent $nasm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps meson==1.8.3
+          if ($LASTEXITCODE -ne 0) { throw 'Meson installation failed' }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+          if ($LASTEXITCODE -ne 0 -or -not $scripts) { throw 'Python Scripts directory is missing' }
+          $scripts | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Check out the public sources at fixed revisions
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init -q D:/t
+          Set-Location D:/t
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch -q --depth 1 origin cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c
+          git checkout -q --detach FETCH_HEAD
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach d97259c9d03100d284a1a1fe1da3428795872cfc
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          git -C submodules/telegram-ios rev-parse HEAD
+          if ((git -C packages/Loom rev-parse HEAD) -ne '57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167') { throw 'Unexpected Loom revision' }
+      - name: Verify toolchain and stage the public engine
+        working-directory: D:/t
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $compiler = (Get-Command swiftc.exe).Source
+          $compiler
+          if ($compiler -notmatch '6\.4\.4\+NoAsserts') { throw 'Expected Swift 6.4.4 without assertions' }
+          $bin = Split-Path -Parent $compiler
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+          $bin >> $env:GITHUB_PATH
+          "$env:ProgramFiles/Git/cmd" >> $env:GITHUB_PATH
+          swift --version
+          cargo --version
+          python -B tools/engine/stage.py D:/e
+          if (-not (Test-Path D:/e/native/Cargo.toml)) { throw 'No engine' }
+      - name: Check the product and its dependencies
+        working-directory: D:/t
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B -c "import sys,pathlib as p; sys.path.insert(0,'packages/TelegramHost'); import requirements as r; r.check(p.Path.cwd(),'Windows',p.Path('D:/e'),[p.Path('core-xprojects/calls/build')],[])"
+          $env:TELEGRAM_ENGINE = "D:/e"
+          swift package --package-path packages/LoomCompilerXPC --manifest-cache none describe --type json > D:/helpers.json
+          if (-not (Get-Content -Raw 'D:/helpers.json' | ConvertFrom-Json).targets.name.Contains('LoomCompileService')) { throw 'LoomCompileService is missing' }
+          python -B -c "import sys; sys.path.insert(0,'core-xprojects/calls'); import calls_windows as w; p=w.swift_first(w.visual_studio()['PATH']); w.check(p); print(w.zlib(p))"
+      - name: Build the call engine and run the native checks
+        working-directory: D:/t
+        run: |
+          $badDirs = @(Get-Command ccache.exe,sccache.exe -All -ErrorAction SilentlyContinue | ForEach-Object { Split-Path -Parent $_.Source })
+          $env:PATH = ($env:PATH.Split(';') | Where-Object { $_.TrimEnd('\') -notin $badDirs }) -join ';'
+          if (-not (Get-Command make.exe -ErrorAction SilentlyContinue)) {
+            $make = Get-ChildItem -LiteralPath "$env:ChocolateyInstall/lib/make" -Filter make.exe -Recurse -File | Select-Object -First 1
+            if (-not $make) { throw 'No standalone GNU Make' }
+            $env:PATH = $make.DirectoryName + ';' + $env:PATH
+          }
+          Get-Command make.exe,meson.exe,nasm.exe,git.exe,clang-cl.exe,cmake.exe | Format-List Name,Source
+          if (Get-Command ccache.exe -ErrorAction SilentlyContinue) { throw 'Unexpected ccache before building TDLib' }
+          python -B core-xprojects/calls/calls_windows.py core-xprojects/calls/build --arch x64 --jobs 4 > D:/calls.log 2>&1
+          if ($LASTEXITCODE) { Get-Content D:/calls.log -Tail 65; throw 'Call engine build failed' }
+          Get-Content D:/calls.log -Tail 16
+      - name: Build the full app without experimental tracing
+        working-directory: D:/t
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $attempt = 0
+          foreach ($jobs in 4,2) {
+            $attempt += 1
+            $logPath = "D:/full-$jobs.log"
+            Write-Host "Building the unmodified application with $jobs jobs"
+            Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory,FreeVirtualMemory,TotalVisibleMemorySize,TotalVirtualMemorySize
+            python -B packages/TelegramHost/build.py --engine D:/e --jobs $jobs > $logPath 2>&1
+            $status = $LASTEXITCODE
+            Get-Content -LiteralPath $logPath -Tail 21
+            if (-not $status) {
+              $app = (Get-Content -LiteralPath $logPath -Tail 1).Trim()
+              if (-not (Test-Path -LiteralPath $app -PathType Leaf) -or (Split-Path $app -Leaf) -ne 'Telegram.exe') { throw 'No app binary' }
+              "LOOM_JOBS=$jobs" >> $env:GITHUB_ENV
+              break
+            }
+            Select-String -LiteralPath $logPath -Pattern '(?i)error:|error [A-Z]+[0-9]+|fatal |panic|322122|failed to|access denied' | Select-Object -First 18
+            $diagnostics = Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue
+            foreach ($ev in $diagnostics) {
+              if ($ev.Message -match '(?i)swift.*\.exe') { $ev.Message.Split([char]10) | Select-Object -First 7 }
+            }
+            if ($attempt -gt 1 -or -not (Select-String -Quiet -LiteralPath $logPath -Pattern '3221226505|3221225477|out of memory|paging file is too small')) { throw 'Full build failed' }
+          }
+          git diff --exit-code -- packages/TelegramHost/build.py
+          if ($LASTEXITCODE) { throw 'Driver was modified' }
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+      - name: Check warm changes and reversions using observed build outputs
+        run: |
+          python -B experiments/4163/grouped_host.py D:/t D:/e D:/logs $env:LOOM_JOBS ${{ matrix.scenario }}
+          if ($LASTEXITCODE) { throw 'Output measurement failed' }
+          git -C D:/t/packages/Loom diff --exit-code HEAD -- Sources/LoomCore/VoiceBlob.swift
+          if ($LASTEXITCODE) { throw 'Loom source changed' }
+          git -C D:/t diff --exit-code HEAD -- packages/TelegramHost/build.py
+          if ($LASTEXITCODE) { throw 'Driver changed' }
+      - name: Preserve observed compiler and linker actions in the job log
+        if: always()
+        run: |
+          if (Test-Path D:/logs) {
+            Get-ChildItem D:/logs -File -Filter '*.log' | Sort-Object Name | ForEach-Object {
+              Write-Output "MEASUREMENT $($_.Name)"
+              $steps = Select-String -LiteralPath $_.FullName -Pattern 'Compiling |Emitting module|Linking |Build .*complete|VoiceBlob\.swift'
+              $steps | Select-Object -First 10 -ExpandProperty Line
+              $steps | Where-Object { $_.Line -match 'VoiceBlob\.swift|Linking |Build .*complete' } | Select-Object -Last 35 -ExpandProperty Line
+            }
+            if (Test-Path D:/logs/results.jsonl) { Get-Content D:/logs/results.jsonl }
+          }
+          if (Test-Path D:/full-4.log) {
+            Select-String -Path D:/full-4.log -Pattern 'Compiling |Emitting module|Linking |VoiceBlob\.swift' | Select-Object -First 12 -ExpandProperty Line
+          }
+      - name: Show selected failure diagnostics
+        if: failure()
+        run: |
+          foreach ($dir in 'D:/t/core-xprojects/calls/build/x64/build','D:/t/core-xprojects/ffmpeg/build/x64/build','D:/logs') {
+            if (Test-Path $dir) {
+              Get-ChildItem -LiteralPath $dir -File -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+                $_.Name
+                Get-Content -LiteralPath $_.FullName -Tail 45
+              }
+            }
+          }

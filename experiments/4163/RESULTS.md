@@ -34,3 +34,24 @@ python -B experiments/4163/check_host_log.py JOB.log
 ```
 
 Check the job conclusion in Actions separately. A partial log or an interrupted series cannot support a three-run comparison. The counters are output paths whose size or modification time changed. They do not count compiler invocations. An object marker proves less than an executable marker, so the report preserves the exact path.
+
+### Original Windows x64 job stopped during the second public edit
+
+[51919446852](https://github.com/Kapuletti27/Loom/actions/runs/51919446852/job/160522965445) was cancelled at the 350-minute limit. [Seven completed records](partial-51919446852.json) matched the seven JSONL copies printed during cleanup. The first warm rebuild took 236.159 s. There was only **one** complete private/public cycle on this runner (Windows 2022, Swift 6.4.4, four build jobs).
+
+| Step | Seconds | App object paths changed | All tracked app paths changed |
+| --- | ---: | ---: | ---: |
+| Control 1 | 174.934 | 0 | 0 |
+| Private body | 1997.915 | 4 | 7 |
+| Undo private | 1369.414 | 4 | 7 |
+| Public method | 2291.257 | 289 | 294 |
+| Undo public | 2243.685 | 289 | 294 |
+| Control 2 | 177.488 | 0 | 0 |
+
+Both markers reached Telegram.exe and disappeared on the respective undo. The fingerprints for DocumentFastService, DocumentService, LoomAssetService and LoomCompileService changed on both edits. There is no second public observation, final restoration check or three-sample median. These data do not establish a client speedup.
+
+### Shorter protocol for a job that cannot fit the limit
+
+The inactive template grouped-host.yml.in is scoped to the public Loom fork. Pin the driver revision before use. Each worker builds the unmodified full client and runs one edit family. After warming up it records three controls, three successive edits, and a single timed undo. The public edits add a method and then rename it twice. They are not three independent additions from a clean tree. Keep each worker's controls and range with its own samples. Do not pool the two machines or compare their medians as a speedup.
+
+The grouped driver checks the actual changed path of the executable, all probe markers, helper output and fingerprints, and the restored bytes. The analyzer requires a complete series plus its duplicate cleanup records. Run all tests with `python -B -m unittest discover -s experiments/4163 -v`. The tests use synthetic files and do not measure Windows performance.

@@ -35,12 +35,16 @@ def canonical(obj):
 
 
 def check(data):
+    data = list(data)
     stream = iter(data)
     hdr = next(stream, {})
     client = hdr.get("client")
     require(client in PINS and hdr.get("loom") == PINS[client], "unknown client or Loom")
     require(hdr.get("trace") is False and hdr.get("commands_counted") is False, "wrong driver")
     require(hdr.get("observations") == "output paths with changed mtime_ns or size", "wrong units")
+    kind = data[1].get("grouped") if len(data) > 1 else None
+    if kind is not None:
+        require(kind in ("private", "public") and next(stream) == {"grouped": kind}, "unknown group")
     rows, jobs = [], set()
 
     def take(case, cycle):
@@ -72,6 +76,21 @@ def check(data):
                     "invalid output detail")
             require(sum(output[k] for k in COUNTERS) == output["changed"] <= output["observed"],
                     "inconsistent outputs")
+            if kind and rows:
+                before = rows[-1][group]["observed"]
+                require(output["removed"] <= before and
+                        0 <= output["observed"] - before + output["removed"] <= output["changed"],
+                        "impossible inventory")
+        if kind:
+            exe = PureWindowsPath(r.get("verified_exe", ""))
+            require(exe.is_relative_to(PureWindowsPath("D:/t/packages/TelegramHost/.build/out"))
+                    and ".." not in exe.parts and exe.name.casefold() == "telegram.exe"
+                    and (not rows or exe == PureWindowsPath(rows[0]["verified_exe"])),
+                    "inconsistent executable")
+            require(r["stamp_count"] >= max(1, len(stamps)) and
+                    (not rows or r["stamp_count"] == rows[0]["stamp_count"]), "stamp count")
+            if case == "control":
+                require(not stamps, "unstable control")
         edit = case in ("private", "public")
         path = PureWindowsPath(r["evidence"])
         if edit:
@@ -79,8 +98,10 @@ def check(data):
                     path.is_relative_to(PureWindowsPath("D:/t/packages/TelegramHost/.build")) and
                     not {"helpers", "helpers-build", "checkouts", "repositories", "artifacts", ".git"}.intersection(p.lower() for p in path.parts),
                     "unexpected marker path")
+            if kind:
+                require(path == exe, "different marker path")
             binary = path.name.lower() == "telegram.exe"
-            obj = (path.is_relative_to(PureWindowsPath("D:/t/packages/TelegramHost/.build/out")) and
+            obj = (not kind and path.is_relative_to(PureWindowsPath("D:/t/packages/TelegramHost/.build/out")) and
                    path.name.lower().startswith("voiceblob") and path.suffix.lower() in (".o", ".obj")
                    and "loomcore" in str(path).lower())
             require((binary or obj) and r["app"]["executables" if binary else "objects"],
@@ -103,14 +124,29 @@ def check(data):
         raise ValueError("never reached warm state")
     for n in (1, 2, 3):
         require(quiet(take("control", n)), "control recompiled")
-        for case in (("public", "private") if n == 2 else ("private", "public")):
-            take(case, n)
-            take("undo-" + case, n)
+        if not kind:
+            for case in (("public", "private") if n == 2 else ("private", "public")):
+                take(case, n)
+                take("undo-" + case, n)
+    names = ("control", "private", "undo-private", "public", "undo-public")
+    if kind:
+        names = ("control", kind, "undo-" + kind)
+        for n in (1, 2, 3):
+            take(kind, n)
+        take("undo-" + kind, 0)
+        require(all(
+            r["stamp_count"] and "LoomCompileService" in r["changed_stamps"]
+            and all(r[g]["executables"] and product in map(str.casefold, r[g]["products"])
+                    for g, product in (("app", "telegram.exe"), ("helpers", "loomcompileservice.exe")))
+            for r in rows[-4:]),
+            "missing executable or helper invalidation")
     final = next(stream, {})
+    if kind:
+        require(final.get("stamps_restored") is True, "missing fingerprint restoration")
     require(final.get("restored") is True, "missing restoration")
     require(canonical(rows) == canonical(list(stream)), "missing or different JSONL cleanup copy")
     totals, output = {}, {}
-    for name in ("control", "private", "undo-private", "public", "undo-public"):
+    for name in names:
         group = [r for r in rows if r["case"] == name]
         times = [r["seconds"] for r in group]
         totals[name] = dict(n=len(times), median=statistics.median(times), low=min(times), high=max(times))

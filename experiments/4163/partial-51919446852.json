@@ -1,0 +1,362 @@
+{
+  "job": "https://github.com/Kapuletti27/Loom/actions/runs/51919446852/job/160522965445",
+  "conclusion": "cancelled",
+  "incomplete": true,
+  "interrupted_at": "2-public",
+  "checked_cleanup_copies": 7,
+  "client": "63182acc299a069bc3df1a292d750bdba71a26d0",
+  "loom": "41ba261d763b173e0c5110789619662f8da9e50d",
+  "observations": "output paths with changed mtime_ns or size",
+  "trace": false,
+  "commands_counted": false,
+  "samples": [
+    {
+      "case": "warm",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 236.159,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17200,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      }
+    },
+    {
+      "case": "control",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 174.934,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17200,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      }
+    },
+    {
+      "case": "private",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 1997.915,
+      "evidence": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17200,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 18,
+        "removed": 0,
+        "executables": 10,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 8,
+        "by_target": {
+          "LoomCore-tool": 4,
+          "LoomCore": 4
+        },
+        "products": [
+          "AppDataPlugin.exe",
+          "LoomPlans.exe",
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "loom-plans-tool.exe",
+          "AppDataPlugin.exe",
+          "LoomPlans.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans-tool.exe"
+        ]
+      }
+    },
+    {
+      "case": "undo-private",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 1369.414,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17200,
+        "changed": 7,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 4,
+        "by_target": {
+          "LoomCore": 2
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 11,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 6,
+        "by_target": {
+          "LoomCore": 4,
+          "LoomCore-tool": 2
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans-tool.exe"
+        ]
+      }
+    },
+    {
+      "case": "public",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 2291.257,
+      "evidence": "D:\\t\\packages\\TelegramHost\\.build\\out\\Products\\Debug-windows-x86_64\\Telegram.exe",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17200,
+        "changed": 294,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 2,
+        "objects": 289,
+        "by_target": {
+          "LoomCore": 3,
+          "AppAnalytics": 1,
+          "AppWiring": 1,
+          "AssistantStudio": 1,
+          "StudioCore": 1,
+          "AuthUI": 1,
+          "AvatarEditorUI": 1,
+          "BusinessUI": 1,
+          "CallVideoLayer": 1,
+          "CallsUI": 1,
+          "ChannelSettingsUI": 1,
+          "ChatCompactRows": 1,
+          "ReactionsLayout": 1,
+          "ChatCore": 1,
+          "ChatMessageRules": 1,
+          "BubbleText": 1,
+          "ChatDrawnRows": 1,
+          "RichMessageLayout": 1,
+          "ChatExportUI": 1,
+          "ChatHeaderPanels": 1,
+          "ChatHistoryModel": 1,
+          "ChatHistoryRules": 1,
+          "ChatInputPanel": 1,
+          "ChatListRules": 1
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 14,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 3,
+        "objects": 6,
+        "by_target": {
+          "LoomCore": 4,
+          "LoomCore-tool": 2
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans-tool.exe"
+        ]
+      }
+    },
+    {
+      "case": "undo-public",
+      "cycle": 1,
+      "jobs": 4,
+      "seconds": 2243.685,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService"
+      ],
+      "app": {
+        "observed": 17200,
+        "changed": 294,
+        "removed": 0,
+        "executables": 3,
+        "libraries": 0,
+        "modules": 2,
+        "objects": 289,
+        "by_target": {
+          "LoomCore": 3,
+          "AppAnalytics": 1,
+          "AppWiring": 1,
+          "AssistantStudio": 1,
+          "StudioCore": 1,
+          "AuthUI": 1,
+          "AvatarEditorUI": 1,
+          "BusinessUI": 1,
+          "CallVideoLayer": 1,
+          "CallsUI": 1,
+          "ChannelSettingsUI": 1,
+          "ChatCompactRows": 1,
+          "ReactionsLayout": 1,
+          "ChatCore": 1,
+          "ChatMessageRules": 1,
+          "BubbleText": 1,
+          "ChatDrawnRows": 1,
+          "RichMessageLayout": 1,
+          "ChatExportUI": 1,
+          "ChatHeaderPanels": 1,
+          "ChatHistoryModel": 1,
+          "ChatHistoryRules": 1,
+          "ChatInputPanel": 1,
+          "ChatListRules": 1
+        },
+        "products": [
+          "Telegram.exe",
+          "loom-plans.exe",
+          "loom-screens.exe"
+        ]
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 14,
+        "removed": 0,
+        "executables": 5,
+        "libraries": 0,
+        "modules": 3,
+        "objects": 6,
+        "by_target": {
+          "LoomCore": 4,
+          "LoomCore-tool": 2
+        },
+        "products": [
+          "DocumentFastService.exe",
+          "DocumentService.exe",
+          "LoomAssetService.exe",
+          "LoomCompileService.exe",
+          "loom-plans-tool.exe"
+        ]
+      }
+    },
+    {
+      "case": "control",
+      "cycle": 2,
+      "jobs": 4,
+      "seconds": 177.488,
+      "evidence": "absent",
+      "stamp_count": 12,
+      "changed_stamps": [],
+      "app": {
+        "observed": 17200,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      },
+      "helpers": {
+        "observed": 8284,
+        "changed": 0,
+        "removed": 0,
+        "executables": 0,
+        "libraries": 0,
+        "modules": 0,
+        "objects": 0,
+        "by_target": {},
+        "products": []
+      }
+    }
+  ]
+}

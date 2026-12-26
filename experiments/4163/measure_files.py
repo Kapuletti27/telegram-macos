@@ -116,7 +116,7 @@ def changes(before, after):
             dict(changed={k: [before.get(k), after[k]] for k in changed}, removed=removed))
 
 
-def sample(root, engine, logs, groups, case, cycle, marker=None, previous=None, *, jobs=4):
+def sample(root, engine, logs, groups, case, cycle, marker=None, previous=None, *, jobs=4, validate=None):
     if jobs not in (2, 4):
         raise ValueError("Choose 2 or 4 jobs")
     tag = f"{cycle}-{case}"
@@ -149,6 +149,8 @@ def sample(root, engine, logs, groups, case, cycle, marker=None, previous=None, 
         stats[key], detail[key] = changes(before[key], snapshot(root, dirs))
     if marker and not stats["app"]["changed"]:
         raise RuntimeError(f"No observed application outputs changed for {tag}")
+    if validate:
+        validate(exe, marker, stats, detail)
     (logs / f"{tag}.files.json").write_text(json.dumps(detail), encoding="utf-8")
     with (logs / "results.jsonl").open("a", encoding="utf-8") as out:
         print(json.dumps(stats), file=out)
