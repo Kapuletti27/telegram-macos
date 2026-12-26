@@ -1,20 +1,18 @@
 import Foundation
 #if os(macOS)
 import IsolatedXPC
+private typealias AssetHost = XPCIsolatedHelper
 #else
 import IsolatedProcess
+private typealias AssetHost = ProcessIsolatedHelper
 #endif
 import LoomAssetCore
-import LoomAssetHelper
+import LoomAssetContract
 import PlatformServices
 
 public enum LoomAssetHelperService {
     public static func run() -> Never {
-        #if os(macOS)
-        XPCIsolatedHelper.run(.loomAssets, work: answer)
-        #else
-        ProcessIsolatedHelper.run(.loomAssets, work: answer)
-        #endif
+        AssetHost.run(.loomAssets, work: answer)
     }
 
     public static func answer(_ request: IsolatedHelperRequest, isCancelled: () -> Bool) -> Result<Data, IsolatedFailureCode> {
