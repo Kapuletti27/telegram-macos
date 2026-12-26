@@ -55,3 +55,20 @@ Both markers reached Telegram.exe and disappeared on the respective undo. The fi
 The inactive template grouped-host.yml.in is scoped to the public Loom fork. Pin the driver revision before use. Each worker builds the unmodified full client and runs one edit family. After warming up it records three controls, three successive edits, and a single timed undo. The public edits add a method and then rename it twice. They are not three independent additions from a clean tree. Keep each worker's controls and range with its own samples. Do not pool the two machines or compare their medians as a speedup.
 
 The grouped driver checks the actual changed path of the executable, all probe markers, helper output and fingerprints, and the restored bytes. The analyzer requires a complete series plus its duplicate cleanup records. Run all tests with `python -B -m unittest discover -s experiments/4163 -v`. The tests use synthetic files and do not measure Windows performance.
+
+
+### Updated Windows x64 job stopped during the third private edit
+
+[51927632212, job 160549174629](https://github.com/Kapuletti27/Loom/actions/runs/51927632212/job/160549174629) completed its clean full-app build and then was cancelled at 350 minutes during `3-private`. [Twelve complete records](partial-51927632212.json) match the twelve JSONL cleanup copies exactly. Client `cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c`, Loom `57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167`, Windows x64, Swift 6.4.4 NoAsserts, four build jobs. Counters are observed changed output paths, not invocations.
+
+| Completed step | Cycle 1 seconds | Cycle 2 seconds | Cycle 3 seconds | App object paths changed (each completed sample) | All tracked app paths changed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 173.056 | 178.360 | 174.802 | 0 | 0 |
+| Private body | 960.828 | 939.487 | — | 4 | 7 |
+| Undo private | 950.148 | 931.677 | — | 4 | 7 |
+| Public method | 1846.696 | 1819.517 | — | 289 | 294 |
+| Undo public | 1828.087 | 1826.227 | — | 289 | 294 |
+
+Warm build: 233.068 s, no tracked output changes. Both completed edit families invalidated the four fingerprints (DocumentFastService, DocumentService, LoomAssetService, LoomCompileService). Each marker reached the actual `Telegram.exe` and disappeared upon the corresponding completed undo. No final source/fingerprint restoration summary for the interrupted third cycle and no third edit observation. Neither run should be pooled with another revision or worker; no before/after optimization or client speedup was measured.
+
+The observed time budget explains why the old serial schedule did not fit: setup and first warm build ended about 142 minutes into the job, then the two public edits plus undos alone consumed 122 minutes, with two private edit/undo pairs about 63 minutes. A separate worker per family with three consecutive edits (distinct public interface names) plus one final undo and three controls changes the protocol, not the candidate source. Report each worker independently and do not treat the sequential edit series as a set of independent clean-tree changes. The grouped driver and log checker passed all 15 synthetic unit tests; these are not timing data.
