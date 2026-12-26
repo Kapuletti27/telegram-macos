@@ -50,6 +50,18 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(stats["by_target"], {"LoomCore": 1})
         self.assertEqual(len(detail["changed"]), 2)
 
+    def test_innermost_target_in_nested_swift_build_outputs(self):
+        folder = "packages/TelegramHost/.build/out/Intermediates.noindex/Loom.build/Debug-windows-x86_64/"
+        after = {folder + name: (1, 42) for name in (
+            "LoomCore-t.build/Objects-normal/x86_64/VoiceBlob.obj",
+            "LoomCore-t.build/Objects-normal/x86_64/VoiceBlob.swiftmodule",
+            "LoomAssetWire-t.build/Objects-normal/x86_64/Envelope.o",
+            "Bundle-p.build/Bundle.exe",
+        )}
+        stats, detail = f.changes({}, after)
+        self.assertEqual(stats["by_target"], {"LoomCore": 2, "LoomAssetWire": 1, "Bundle": 1})
+        self.assertEqual(len(detail["changed"]), 4)
+
     def test_per_package_layout(self):
         self.helpers.rmdir()
         (self.root / f.HOST / "build.py").write_text('HELPERS = {"LoomCompilerXPC": ["Tool"]}')

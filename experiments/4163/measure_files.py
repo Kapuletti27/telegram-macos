@@ -104,9 +104,10 @@ def changes(before, after):
     counts = Counter(SUFFIXES[Path(k).suffix.lower()] for k in changed)
     targets = Counter()
     for key in changed:
-        match = re.search(r"/([^/]+?)(?:-t|-p)?\.build/", key)
-        if match:
-            targets[match[1]] += 1
+        # Swift Build nests <target>-t.build inside <package>.build.
+        matches = re.findall(r"(?:^|/)([^/]+?)(?:-t|-p)?\.build(?=/)", key)
+        if matches:
+            targets[matches[-1]] += 1
     return (dict(observed=len(after), changed=len(changed), removed=len(removed),
                  **{k: counts[k] for k in sorted(set(SUFFIXES.values()))},
                  by_target=dict(targets.most_common(24)),
