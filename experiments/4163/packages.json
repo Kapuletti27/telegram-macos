@@ -1,0 +1,14 @@
+{
+  "LoomCompilerXPC": "f6dbf23ddbc3b190cccd0559e2f1db33426473f6",
+  "Loom": "d88269662d8f5e8de5fdf5a76a38cab96665cc47",
+  "BoundedInflate": "620b656b9abb7bd0008296723492046279eec0ac",
+  "NumberPluralization": "bc514ba6bdf5454f8dba01cc4c471474508552fd",
+  "Strings": "f174c61e9820d8baccdf83cd35394b00eeb48546",
+  "UniqueGiftRenderer": "2ad055a8e5874938c695f105c42dbb8f84099bd0",
+  "PlatformServices": "90b3b17887c5c493593f9abe7ecd0946bf5ce1df",
+  "PlatformIsolation": "80c740d7e898fdca1d08625cbfaff19c91ac0f92",
+  "PlatformMac": "30c3237edc2da34ec2823254b205591304326f57",
+  "LoomTelegram": "e1a875cf2b2a219bc4114dd64e90cbea87cc9fc4",
+  "LoomTelegramAPI": "362c03a93ab29174bcd56a92add8a0266ba9d143",
+  "LoomCompilerXPC_head": "b2f33f3737bb023ce90b537020ea2d3f888cb463"
+}
