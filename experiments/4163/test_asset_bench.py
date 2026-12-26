@@ -138,6 +138,10 @@ class AssetBenchTests(unittest.TestCase):
         folder.mkdir(parents=True)
         probe = a.measure.PREFIX + b"asset_server"
         exe = folder / "LoomAssetService.exe"
+        product = folder / "LoomAssetService.product"
+        product.mkdir()
+        (product / "Objects.LinkFileList").write_text(
+            "\n".join(f"D:/rel/{name}.build/Test.o" for name in BASE | {a.CONTRACT}))
         for i, (marker, link) in enumerate([(probe, False), (b"", True)]):
             def fake(argv, stdout, **kwargs):
                 stdout.write(b"[1/2] Compiling LoomAssetHelperServer Server.swift\n")
@@ -149,6 +153,32 @@ class AssetBenchTests(unittest.TestCase):
             with patch("subprocess.run", side_effect=fake), self.assertRaises(RuntimeError):
                 a.sample(self.package, self.root, "contract", "server", i, probe)
         self.assertFalse((self.root / "results.jsonl").exists())
+
+    @patch("measure.report")
+    def test_core_can_build_for_a_tool_but_must_not_link_into_the_contract_service(self, _):
+        release = self.root / "b/x86_64-unknown-windows-msvc/release"
+        product = release / "LoomAssetService.product"
+        product.mkdir(parents=True)
+        (release / "LoomAssetService.exe").write_bytes(b"MZ")
+        response = product / "Objects.LinkFileList"
+        response.write_text("\n".join(f"D:/rel/{name}.build/Test.o" for name in BASE | {a.CONTRACT}))
+
+        def fake(argv, stdout, **kwargs):
+            stdout.write(b"[1/4] Compiling LoomCore AccessibilityAction.swift\n"
+                         b"[2/4] Compiling loom_plans main.swift\n"
+                         b"[3/4] Compiling LoomAssetHelperServer LoomAssetHelperService.swift\n"
+                         b"[4/4] Linking LoomAssetService.exe\n" + COMPLETE)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch("subprocess.run", side_effect=fake):
+            row = a.sample(self.package, self.root, "contract", "cold", 0)
+            self.assertEqual(row["core_compiles"], 1)
+            self.assertFalse(row["core_linked"])
+            with response.open("a") as file:
+                file.write("\nD:/rel/LoomCore.build/AccessibilityAction.o\n")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected contract link inputs"):
+                a.sample(self.package, self.root, "contract", "private", 1)
+            self.assertEqual(len((self.root / "results.jsonl").read_text().splitlines()), 1)
 
     @patch("measure.report")
     def test_complete_matrix_uses_separate_caches_and_detects_server_edit(self, _):

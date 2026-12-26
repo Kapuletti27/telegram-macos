@@ -167,11 +167,16 @@ def sample(package, folder, variant, case, cycle, marker=None):
             accepted.add(measure.PREFIX + f"{case}_{cycle}".encode())
         if measure.find_marker(exe) not in accepted:
             raise RuntimeError("Missing or stale probe in executable")
+        # SwiftPM can build loom-plans and its own copy of LoomCore while
+        # preparing plugins. Keep those events in the timing and counts.
+        # Only the product-specific link file proves what the service links.
+        linked = link_inputs(release, variant)
         if case == "cold":
-            stats["linked_modules"] = link_inputs(release, variant)
+            stats["linked_modules"] = linked
             if not stats["links"] or not stats["compiles"].get(SERVER):
                 raise RuntimeError("Missing cold service build events")
-        if variant == "contract" and EDGE.intersection(stats["compiles"]):
+        stats["core_linked"] = "LoomCore" in linked
+        if variant == "contract" and (EDGE - {"LoomCore"}).intersection(stats["compiles"]):
             raise RuntimeError("Contract service still compiles a client dependency")
         if case in ("server", "undo-server") and (not stats["compiles"].get(SERVER) or not stats["links"]):
             raise RuntimeError("A server edit must still compile and link")
@@ -244,9 +249,11 @@ def main(root, logs):
         return series(voice, raw, package / ANSWER, answer,
                       lambda *args: sample(package, folder, variant, *args))
 
-    results = {"baseline": run("baseline", originals[ANSWER])}
     with experiment(package, originals) as modified:
-        results["contract"] = run("contract", modified)
+        results = {"contract": run("contract", modified)}
+    for name, original in originals.items():
+        check(package / name, original)
+    results["baseline"] = run("baseline", originals[ANSWER])
     check(voice, raw)
     for name, original in originals.items():
         check(package / name, original)
