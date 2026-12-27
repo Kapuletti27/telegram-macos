@@ -15,14 +15,8 @@ import TelegramScreenBackend
 import TelegramTheme
 import TelegramUtils
 
-public enum PeerModerationTagRankType {
-    case none
-    case admin
-    case owner
-}
-
 public enum PeerModerationHooks {
-    public static var makeTagPreviewItem: (CGFloat, any AccountContextProtocol, Peer, String, PeerModerationTagRankType, String, TelegramPresentationTheme, @escaping () -> NSRect) -> HostedRowItem = { width, _, _, _, _, _, _, _ in
+    public static var makeTagPreviewItem: (CGFloat, any AccountContextProtocol, RenderedChannelParticipant, String, String, TelegramPresentationTheme, @escaping () -> NSRect) -> HostedRowItem = { width, _, _, _, _, _, _ in
         HostedRowItem(NSSize(width: width + 40, height: 0), stableId: UInt32.random(in: .min ... .max))
     }
 }
