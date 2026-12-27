@@ -15,14 +15,8 @@ import TelegramEngineBackend
 import TelegramTheme
 import TelegramUtils
 
-private struct TagPreviewMessage {
-    let item: HostedRowItem
-    let width: CGFloat
-    let tag: String
-    let presentation: TelegramPresentationTheme
-}
-
 final class TagPreviewMedia: LoomBoundLibrary, LoomPageBackend {
+    private typealias TagPreviewMessage = (item: HostedRowItem, width: CGFloat, tag: String, presentation: TelegramPresentationTheme)
     static let prefix = "member-tag:"
     private weak var context: (any AccountContextProtocol)?
     private let group: PeerId
@@ -76,13 +70,13 @@ final class TagPreviewMedia: LoomBoundLibrary, LoomPageBackend {
         guard context?.account === backend.engine.account, case let .setMemberRank(key, user, tag) = write.fields else { return false }
         guard let id = backend.peerId(key), id == group else { call.fail("invalid"); return true }
         call.waiveTimeout()
-        backend.whenVisible(id, otherwise: { call.fail("hidden") }) { [weak backend, participant] in
+        backend.whenVisible(id, otherwise: { call.fail("hidden") }) { [weak backend, weak context, participant] in
             guard let backend else { return }
             guard let member = backend.peerId(user), member == participant.peer.id else { return call.fail("invalid") }
             backend.whenVisible(member, otherwise: { call.fail("hidden") }) { [weak backend] in
                 guard let backend else { return }
                 let rank = tag.isEmpty ? nil : tag
-                let request = backend.hooks.context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: participant)
+                let request = context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: participant)
                     ?? (backend.engine.peers.updateChatRank(peerId: id, userId: member, rank: rank) |> map { _ in () })
                 backend.complete(call, request)
             }
@@ -103,7 +97,7 @@ final class TagPreviewMedia: LoomBoundLibrary, LoomPageBackend {
         }
         let item = PeerModerationHooks.makeTagPreviewItem(width, context, participant, tag, L.channelParticipant.previewMessage, presentation) { [weak self] in self?.viewport ?? .zero }
         _ = item.makeSize(width, oldWidth: 0)
-        cachedMessage = TagPreviewMessage(item: item, width: width, tag: tag, presentation: presentation)
+        cachedMessage = (item, width, tag, presentation)
         return cachedMessage
     }
 

@@ -41,7 +41,7 @@ import ThemeSettings
 import XCTest
 
 final class PageWiringTests: WiringTestCase {
-    func testStatisticsRequestsStayWithTheOpeningPageAndAccount() throws {
+    func testStatisticsAndPermissionsStayWithTheOpeningPageAndAccount() throws {
         AppHooks.install { nil }
         let first = try account(), other = PortableWindow(size: CGSize(width: 900, height: 640))
         let second = WiredAccount(try OfflineAccount.open(at: folder().path), window: other, environment: environment, navigation: LoomNavigationHost(LoomScreenHost(frame: .zero), other))
@@ -56,7 +56,7 @@ final class PageWiringTests: WiringTestCase {
         })
         let backend = LoomAppDataAccountBackend(engine: first.engine, hooks: hooks)
         for (name, read) in [("channel.statistics", LoomAppDataRead.channelStats), ("statistics.groups", .groupStats), ("statistics.message", .postStats),
-                             ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
+                             ("peer.permissions", .moderation), ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
                              ("monetization.revenue", .monetizationAdControls), ("monetization.withdraw", .starsRevenue)] {
             func page() throws -> any LoomScreenLibrary & LoomPageBackend {
                 try XCTUnwrap(LoomScreens.configuration(name, account: first, state: state)?.hosts.first as? any LoomScreenLibrary & LoomPageBackend, name)
