@@ -34,6 +34,7 @@ public enum LinuxServices {
     public static func base(isolatedHelpers: IsolatedBackend, options: Options = Options()) -> PlatformServicing {
         Platform.headless(
             isolatedHelpers: isolatedHelpers,
+            filePanels: PortalFilePanels(bus: nil),
             input: options.input,
             network: options.network ?? PortableNetwork(),
             passkeys: options.passkeys,

@@ -4,27 +4,22 @@ import PlatformServices
 import XCTest
 
 final class DesktopFileDialogTests: XCTestCase {
-    private var folder: URL!
-
-    override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: folder)
     }
 
     private func install(_ name: String, _ answer: String) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let program = folder.appendingPathComponent(name)
         try "#!/bin/sh\nprintf '%s\\0' \(name) \"$@\" > '\(folder.path)/log'\n\(answer)\n".write(to: program, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
     }
 
-    private func answer(reply: (FilePanelBus) -> Void = { $0.reply(handle: nil) }, _ show: (PlatformFilePanels, @escaping (String) -> Void) -> Void) throws -> (result: String, arguments: [String]) {
+    private func answer(bus: FilePanelBus? = FilePanelBus(), reply: (FilePanelBus) -> Void = { $0.reply(handle: nil) }, _ show: (PlatformFilePanels, @escaping (String) -> Void) -> Void) throws -> (result: String, arguments: [String]) {
         let answered = expectation(description: "answer")
         var result = ""
-        let bus = FilePanelBus()
         let panels = PortalFilePanels(bus: bus, dialog: DesktopFileDialog(folders: ["relative", folder.path]),
                                       deliver: { DispatchQueue.main.async(execute: $0) }, mimeType: { $0 }, filenameExtension: { $0 })
         defer { withExtendedLifetime(panels) {} }
@@ -33,15 +28,15 @@ final class DesktopFileDialogTests: XCTestCase {
             result = $0
             answered.fulfill()
         }
-        reply(bus)
-        XCTAssertEqual(bus.observers, 0)
+        if let bus { reply(bus) }
+        XCTAssertEqual(bus?.observers ?? 0, 0)
         wait(for: [answered], timeout: 10)
         let log = (try? String(contentsOf: folder.appendingPathComponent("log"), encoding: .utf8)) ?? ""
         return (result, log.split(separator: "\0").map(String.init))
     }
 
-    private func open(_ request: PlatformOpenPanelRequest) throws -> (result: String, arguments: [String]) {
-        try answer { panels, done in panels.open(request, host: .modal) { done(describe($0) { $0.map(\.path).joined(separator: "|") }) } }
+    private func open(_ request: PlatformOpenPanelRequest = PlatformOpenPanelRequest(), bus: FilePanelBus? = FilePanelBus(), reply: (FilePanelBus) -> Void = { $0.reply(handle: nil) }) throws -> (result: String, arguments: [String]) {
+        try answer(bus: bus, reply: reply) { panels, done in panels.open(request, host: .modal) { done(describe($0) { $0.map(\.path).joined(separator: "|") }) } }
     }
 
     private func save(_ request: PlatformSavePanelRequest) throws -> (result: String, arguments: [String]) {
@@ -91,22 +86,28 @@ final class DesktopFileDialogTests: XCTestCase {
 
     func testPortalErrorDoesNotOpenAnotherDialog() throws {
         try install("zenity", "echo /tmp/other")
-        let result = try answer(reply: { bus in
+        let result = try open { bus in
             bus.reply()
             bus.respond(PortalFileChooserResponse(code: 3, uris: []))
-        }) { panels, done in
-            panels.open(PlatformOpenPanelRequest(), host: .modal) { done(describe($0) { _ in "chosen" }) }
         }
         XCTAssertEqual(result.result, "failed")
         XCTAssertTrue(result.arguments.isEmpty)
-        let early = try answer(reply: { bus in
+        let early = try open { bus in
             bus.respond(PortalFileChooserResponse(code: 2, uris: []))
             bus.reply(handle: nil)
-        }) { panels, done in
-            panels.open(PlatformOpenPanelRequest(), host: .modal) { done(describe($0) { _ in "chosen" }) }
         }
         XCTAssertEqual(early.result, "cancelled")
         XCTAssertTrue(early.arguments.isEmpty)
+        let bus = FilePanelBus()
+        XCTAssertEqual(try open(bus: bus) { bus in
+            bus.lose()
+            bus.reply(handle: nil)
+        }.result, "failed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("log").path))
+        bus.disconnected = true
+        XCTAssertEqual(try open(bus: bus, reply: { _ in }).result, "/tmp/other")
+        XCTAssertEqual(bus.sent.count, 1)
+        XCTAssertEqual(try open(bus: nil).result, "/tmp/other")
     }
 
     func testCancelledFailedAndMissingPrograms() throws {

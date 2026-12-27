@@ -204,7 +204,11 @@ final class FilePanelBus: PortalBus {
 
     func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation { responses.add((handle, handler)) }
 
-    func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation { losses.add(handler) }
+    var disconnected = false
+    func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
+        if disconnected { handler() }
+        return losses.add(handler)
+    }
 
     func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) {
         sent.append(request)

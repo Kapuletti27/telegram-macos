@@ -6,6 +6,8 @@ struct DesktopFileDialog {
     private static let separator = "//\n"
 
     func show(_ request: PortalFileChooserRequest, completion: @escaping (PortalFileChooserResponse) -> Void) -> (() -> Void)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["FLATPAK_ID"] == nil, environment["SNAP"] == nil, !FileManager.default.fileExists(atPath: "/.flatpak-info") else { return nil }
         let multiple = request.options["multiple"] == .flag(true)
         let foldersOnly = request.options["directory"] == .flag(true)
         let programs = multiple && foldersOnly ? ["zenity", "kdialog"] : ["kdialog", "zenity"]
@@ -25,12 +27,9 @@ struct DesktopFileDialog {
             guard code == 0, data.last == 10, let text = String(data: data.dropLast(), encoding: .utf8) else {
                 return completion(PortalFileChooserResponse(code: code, uris: []))
             }
-            if urls {
-                return completion(PortalFileChooserResponse(code: code, uris: text.components(separatedBy: "\n")))
-            }
             let paths = zenity && multiple ? text.components(separatedBy: Self.separator) : [text]
-            let uris = paths.allSatisfy { $0.hasPrefix("/") } ? paths.map { URL(fileURLWithPath: $0).absoluteString } : []
-            completion(PortalFileChooserResponse(code: code, uris: uris))
+            let files = paths.allSatisfy { $0.hasPrefix("/") } ? paths.map { URL(fileURLWithPath: $0).absoluteString } : []
+            completion(PortalFileChooserResponse(code: code, uris: urls ? text.components(separatedBy: "\n") : files))
         }
         return { if process.isRunning { process.terminate() } }
     }

@@ -43,6 +43,7 @@ final class LinuxServicesTests: XCTestCase {
     func testTheBaseCarriesTheLinuxFontsAndNoHostUnlessOneIsGiven() {
         let platform = LinuxServices.base(isolatedHelpers: HeadlessIsolatedHelpers())
         XCTAssertTrue(platform.fonts is LinuxFonts)
+        XCTAssertTrue(platform.filePanels is PortalFilePanels)
         XCTAssertFalse(platform.sharing is DesktopSharing)
         XCTAssertFalse(platform.captureProtection is LinuxCaptureProtection)
     }
