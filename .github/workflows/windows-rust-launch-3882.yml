@@ -1,0 +1,176 @@
+name: Clean Windows x64 launch after Rust migration (#3882)
+on:
+  push:
+    branches: [experiment/windows-rust-launch-3882]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  GIT_CONFIG_COUNT: '4'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: 'true'
+  GIT_CONFIG_KEY_3: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_3: 'git@github.com:'
+jobs:
+  sample:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Record the hosted machine
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          if ($env:KIND -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Need hosted x64' }
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors,NumberOfCores
+          Get-CimInstance Win32_ComputerSystem | Format-List TotalPhysicalMemory
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+          if ((Test-Path 'D:/t') -or (Test-Path 'D:/e')) { throw 'Need a clean worker' }
+      - name: Prepare NASM and Meson on the hosted machine
+        shell: pwsh
+        run: |
+          function Find-NasmExecutable {
+            $command = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue
+            if ($command) { return $command.Source }
+            foreach ($path in @(
+              (Join-Path $env:ProgramFiles 'NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'bin\NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'NASM\nasm.exe'),
+              (Join-Path $env:ChocolateyInstall 'bin\nasm.exe')
+            )) {
+              if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+            }
+          }
+          $nasm = Find-NasmExecutable
+          if (-not $nasm) {
+            choco install nasm --version=2.16.03 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            $nasm = Find-NasmExecutable
+          }
+          if (-not $nasm) { throw 'NASM executable is missing' }
+          Split-Path -Parent $nasm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps meson==1.8.3
+          if ($LASTEXITCODE -ne 0) { throw 'Meson installation failed' }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+          if ($LASTEXITCODE -ne 0 -or -not $scripts) { throw 'Python Scripts directory is missing' }
+          $scripts | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Check out the public sources at fixed revisions
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init -q D:/t
+          Set-Location D:/t
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch -q --depth 1 origin 3d8022ebbe714f5da098eea2982ad0b25046f258
+          git checkout -q --detach FETCH_HEAD
+          if ((git rev-parse HEAD) -ne '3d8022ebbe714f5da098eea2982ad0b25046f258') { throw 'Unexpected client revision' }
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach d97259c9d03100d284a1a1fe1da3428795872cfc
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          git -C submodules/telegram-ios rev-parse HEAD
+          $pin = git rev-parse HEAD:packages/Loom
+          if ((git -C packages/Loom rev-parse HEAD) -ne $pin) { throw 'Unexpected Loom revision' }
+          if ((git -C submodules/telegram-ios rev-parse HEAD) -ne 'd97259c9d03100d284a1a1fe1da3428795872cfc') { throw 'Unexpected public iOS revision' }
+      - name: Ensure independent build prerequisites
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not (Get-Command make.exe -ErrorAction SilentlyContinue)) {
+            choco install make -y --no-progress
+            if ($LASTEXITCODE) { throw 'GNU Make installation failed' }
+            $make = Get-ChildItem -LiteralPath "$env:ChocolateyInstall/lib/make" -Filter make.exe -Recurse -File | Select-Object -First 1
+            if (-not $make) { throw 'GNU Make executable missing' }
+            $make.DirectoryName >> $env:GITHUB_PATH
+          }
+      - name: Verify toolchain and stage the public engine
+        working-directory: D:/t
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $compiler = (Get-Command swiftc.exe).Source
+          $compiler
+          if ($compiler -notmatch '6\.4\.4\+NoAsserts') { throw 'Expected Swift 6.4.4 without assertions' }
+          $bin = Split-Path -Parent $compiler
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+          $bin >> $env:GITHUB_PATH
+          "$env:ProgramFiles/Git/cmd" >> $env:GITHUB_PATH
+          swift --version
+          cargo --version
+          python -B tools/engine/stage.py D:/e
+          if (-not (Test-Path D:/e/native/Cargo.toml)) { throw 'No engine' }
+      - name: Verify the native dependency tools
+        working-directory: D:/t
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B -c "import sys,pathlib as p; sys.path.insert(0,'packages/TelegramHost'); import requirements as r; r.check(p.Path.cwd(),'Windows',p.Path('D:/e'),[p.Path('core-xprojects/calls/build')],[p.Path('core-xprojects/ffmpeg/build')])"
+          python -B -c "import sys; sys.path.insert(0,'core-xprojects/calls'); import calls_windows as w; p=w.swift_first(w.visual_studio()['PATH']); w.check(p); print(w.zlib(p))"
+      - name: Build the unmodified full client once
+        working-directory: D:/t
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $badDirs = @(Get-Command ccache.exe,sccache.exe -All -ErrorAction SilentlyContinue | ForEach-Object { Split-Path -Parent $_.Source })
+          $env:PATH = ($env:PATH.Split(';') | Where-Object { $_.TrimEnd('\') -notin $badDirs }) -join ';'
+          if (Get-Command ccache.exe -ErrorAction SilentlyContinue) { throw 'Unexpected ccache before building TDLib' }
+          Get-Command make.exe,meson.exe,nasm.exe,git.exe,clang-cl.exe,cmake.exe | Format-List Name,Source
+          $log = 'D:/full.log'
+          python -u -B packages/TelegramHost/build.py --engine D:/e --jobs 2 > $log 2>&1
+          $status = $LASTEXITCODE
+          Get-Content -LiteralPath $log -Tail 30
+          if ($status -ne 0) {
+            Select-String -LiteralPath $log -Pattern '(?i)error:|error [A-Z]+[0-9]+|fatal |panic|322122|failed to|access denied' | Select-Object -First 30
+            throw 'Full build failed'
+          }
+          $app = (Get-Content -LiteralPath $log -Tail 1).Trim()
+          if (-not (Test-Path -LiteralPath $app -PathType Leaf) -or (Split-Path $app -Leaf) -ne 'Telegram.exe') { throw 'No app binary' }
+          git diff --exit-code -- packages/TelegramHost/build.py
+          if ($LASTEXITCODE) { throw 'Driver was modified' }
+          "TELEGRAM_APP=$app" >> $env:GITHUB_ENV
+      - name: Start the full client with a fresh offline sample
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profile = 'D:/sample-3882'
+          if (Test-Path -LiteralPath $profile) { throw 'Sample must start empty' }
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          $process = Start-Process -FilePath $env:TELEGRAM_APP -WorkingDirectory (Split-Path -Parent $env:TELEGRAM_APP) -ArgumentList '--sample', $profile -PassThru -RedirectStandardOutput D:/sample-out.log -RedirectStandardError D:/sample-err.log
+          try {
+            $idle = $process.WaitForInputIdle(60000)
+            $process.Refresh()
+            if ($process.HasExited) { throw "Sample exited: $($process.ExitCode)" }
+            Write-Host "Sample process alive; input idle=$idle; window=$($process.MainWindowHandle)"
+            if (-not $idle -or $process.MainWindowHandle -eq 0) { throw 'Sample window not confirmed on the hosted runner' }
+            Write-Host 'Confirmed a live sample window; no calls or user actions tested'
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
+            foreach ($log in 'D:/sample-out.log','D:/sample-err.log') { if (Test-Path $log) { Get-Content -LiteralPath $log -Tail 25 } }
+          }
+      - name: Show available disk and failure diagnostics
+        if: always()
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+          foreach ($dir in 'D:/t/core-xprojects/calls/build/x64/build','D:/t/core-xprojects/ffmpeg/build/x64/build') {
+            if (Test-Path $dir) {
+              Get-ChildItem -LiteralPath $dir -File -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+                $_.Name
+                Get-Content -LiteralPath $_.FullName -Tail 20
+              }
+            }
+          }
+          if (Test-Path 'D:/full.log') { Get-Content -LiteralPath 'D:/full.log' -Tail 20 }
