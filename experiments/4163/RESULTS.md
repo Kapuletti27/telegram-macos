@@ -88,4 +88,23 @@ The edits were sequential on the same worker (different private markers, one und
 
 [Eight verified records and checked summary](grouped-private-51966769797.json): the pinned analyzer at [bb3ba648](https://github.com/Kapuletti27/telegram-macos/blob/bb3ba648b1cb23aecdb0bd34e548697b9bab8947/experiments/4163/check_host_log.py) accepted the **entire successful job log**, all 8 ordered records, their 8 identical JSONL cleanup copies, final restoration and timing summary. The 15 synthetic driver/analyzer tests also pass locally.
 
-The separate [public group 160672226800](https://github.com/Kapuletti27/Loom/actions/runs/51966769797/job/160672226800) failed during the initial full build (Touch LoomStore_LoomDeveloperBridge.bundle and SwiftCompile returned nonzero); no timed public samples. Investigate the actual build failure before retrying only that family. Do not infer an app speedup or compare these private timings to older workers, the helper-only split, or unfinished public measurements. No client runtime performance was measured.
+The earlier [public group 160672226800](https://github.com/Kapuletti27/Loom/actions/runs/51966769797/job/160672226800) failed in the initial full build before any timed edit. Its log reported a failure touching the resource bundle and a nonzero SwiftCompile exit. The public run below used a fresh worker and limited the cold build to two jobs. A successful build on that worker does not establish the cause of the earlier failure.
+
+### Full Windows x64 build after a public API change
+
+[Completed job 160798591209](https://github.com/Kapuletti27/Loom/actions/runs/52006496406/job/160798591209) · [Workflow](https://github.com/Kapuletti27/Loom/blob/465b97bbc91a1aeb2c23f506ebba197f0d00b322/.github/workflows/measure-grouped-host-4163.yml) · [Driver](https://github.com/Kapuletti27/telegram-macos/blob/ff768d43616921dba49d55958d731f5e34b702f2/experiments/4163/grouped_host.py) · [Eight build records and checked summary](grouped-public-52006496406.json)
+
+TelegramHost Debug at [cdf1db37](https://github.com/TelegramMessenger/telegram-macos/commit/cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c) with Loom [57fc184e](https://github.com/TelegramMessenger/Loom/commit/57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167), Windows Server 2022 x64, Swift 6.4.4 NoAsserts, EPYC 9V74, two cores, four threads, 16 GiB. All timed builds ran on one GitHub-hosted worker with four jobs and no concurrent workload of mine. Times cover the complete `TelegramHost/build.py` subprocess. Inventory scans and marker checks ran outside the interval.
+
+| Build | Seconds in execution order | Median, s | Range, s | Changed app paths | Changed helper paths |
+| --- | --- | ---: | --- | ---: | --- |
+| Warm-up | 178.782 | — | — | 0 | 0 |
+| Unchanged | 134.359, 133.392, 132.024 | 133.392 | 132.024–134.359 | 0 | 0 |
+| Public method | 1352.391, 1365.453, 1311.997 | 1352.391 | 1311.997–1365.453 | 294 each | 13, 9, 9 |
+| Undo | 1304.995 | — | — | 294 | 11 |
+
+Each edit introduced a distinct public method name and marker in `LoomCore/VoiceBlob.swift`. The driver found exactly the current marker in the same `Telegram.exe` after each edit. Undo removed all markers and restored the source and all 12 fingerprints. DocumentFastService, DocumentService, LoomAssetService and LoomCompileService changed fingerprints on each edit and on undo.
+
+Of the 294 app output paths that changed each time, 289 were objects, two were modules and three were executables (`Telegram.exe`, `loom-plans.exe`, `loom-screens.exe`). Counts use modification time or size. The driver lists at most 24 target names. This limits attribution, and the path counts do not measure compiler invocations. Inventories held at 17,198 app and 4,573 helper paths. The private-body measurements above ran on a different worker. These baselines establish no improvement in build or runtime speed.
+
+To check the full timestamped job log, run `python -B experiments/4163/check_host_log.py path/to/job.log` and compare the output with `checked_summary` in the linked JSON. The check covers the build order, the eight cleanup copies, all summary statistics and the final restoration flags.
