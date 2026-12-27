@@ -1,0 +1,182 @@
+--- a/packages/AppWiring/Sources/AppWiring/ChatWiring.swift
++++ b/packages/AppWiring/Sources/AppWiring/ChatWiring.swift
+@@ -42,7 +42,8 @@
+     }
+ 
+     static func connectModeration() {
+-        PeerModerationHooks.makeTagPreviewItem = { width, context, peer, tag, rankType, previewMessage, presentation, getGradientOffsetRect in
++        PeerModerationHooks.makeTagPreviewItem = { width, context, participant, tag, previewMessage, presentation, getGradientOffsetRect in
++            let peer = participant.peer._asPeer()
+             let groupPeerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: ._internalFromInt64Value(0))
+             let groupPeer = TelegramGroup(id: groupPeerId, title: "", photo: [], participantCount: 0, role: .member, membership: .Member, flags: [], defaultBannedRights: nil, migrationReference: nil, creationDate: 0, version: 0)
+ 
+@@ -54,10 +55,9 @@
+             let fromUser = TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(peer.id.id._internalGetInt64Value() % 7 * 100)), accessHash: nil, firstName: peer.compactDisplayTitle, lastName: "", username: nil, phone: nil, photo: peer.profileImageRepresentations, botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: peer.emojiStatus, usernames: [], storiesHidden: nil, nameColor: peer.nameColor, backgroundEmojiId: peer.backgroundEmojiId, profileColor: peer.profileColor, profileBackgroundEmojiId: peer.profileBackgroundEmojiId, subscriberCount: nil, verificationIconFileId: nil)
+ 
+             let rank = tag.isEmpty ? nil : tag
+-            let badgeType: AdminBadgeType = switch rankType {
+-            case .none: .none
+-            case .admin: .admin
+-            case .owner: .owner
++            let badgeType: AdminBadgeType = switch participant.participant {
++            case .creator: .owner
++            case let .member(_, _, admin, _, _, _): admin == nil ? .none : .admin
+             }
+             let message = Message(stableId: 0, stableVersion: 0, id: MessageId(peerId: groupPeerId, namespace: 0, id: 0), globallyUniqueId: 0, groupingKey: 0, groupInfo: nil, threadId: nil, timestamp: 60 * 22 + 60 * 60 * 18, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: fromUser, text: previewMessage, attributes: [], media: [], peers: SimpleDictionary([fromUser.id: fromUser, groupPeerId: groupPeer]), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
+ 
+--- a/packages/PeerModerationUI/Package.swift
++++ b/packages/PeerModerationUI/Package.swift
+@@ -49,6 +49,7 @@
+         .target(
+             name: "PeerModerationUI",
+             dependencies: [
++                .product(name: "TelegramEngineBackend", package: "TelegramCoreBackend"),
+                 .product(name: "TelegramScreenBackend", package: "TelegramCoreBackend"),
+                 "ModerationRules",
+                 .product(name: "LoomCore", package: "Loom"),
+--- a/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantTagPreview.swift
++++ b/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantTagPreview.swift
+@@ -5,33 +5,26 @@
+ import PlatformServices
+ import LoomCore
+ import LoomTelegram
++import LoomTelegramAPI
+ import LoomUI
+ import Postbox
+ import SwiftSignalKit
+ import TelegramContext
+ import TelegramCore
++import TelegramEngineBackend
+ import TelegramTheme
+ import TelegramUtils
+ 
+-final class TagPreviewMessage {
++private struct TagPreviewMessage {
+     let item: HostedRowItem
+     let width: CGFloat
+     let tag: String
+     let presentation: TelegramPresentationTheme
+-
+-    init(width: CGFloat, context: any AccountContextProtocol, peer: Peer, tag: String, rankType: PeerModerationTagRankType, presentation: TelegramPresentationTheme, viewport: @escaping () -> CGRect) {
+-        self.width = width
+-        self.tag = tag
+-        self.presentation = presentation
+-        item = PeerModerationHooks.makeTagPreviewItem(width, context, peer, tag, rankType, L.channelParticipant.previewMessage, presentation, viewport)
+-        _ = item.makeSize(width, oldWidth: 0)
+-    }
+ }
+ 
+-final class TagPreviewMedia: LoomBoundLibrary {
++final class TagPreviewMedia: LoomBoundLibrary, LoomPageBackend {
+     static let prefix = "member-tag:"
+     private weak var context: (any AccountContextProtocol)?
+-    private let peer: Peer
+     private let participant: RenderedChannelParticipant
+     private let origin: AnalyticsContext
+     private var cachedMessage: TagPreviewMessage?
+@@ -42,13 +35,14 @@
+ 
+     init?(_ arguments: LoomScreenArguments) {
+         guard let context = arguments.context, let peerId = arguments.peer(), let participant: RenderedChannelParticipant = arguments.native("participant") else { return nil }
+-        (self.context, self.participant, peer) = (context, participant, participant.peer._asPeer())
++        (self.context, self.participant) = (context, participant)
+         origin = Analytics.shared.captureContext(engine: context.engine, peerId: peerId, inherited: arguments.native("analyticsContext") ?? Analytics.shared.unresolvedContext())
+-            .restricting(peerId: peer.id)
++            .restricting(peerId: participant.peer.id)
+             .restricting(peerId: participant.participant.peerId)
+     }
+ 
+     func bind(_ screen: inout LoomScreenConfiguration) {
++        let peer = participant.peer._asPeer()
+         screen.state.merge([
+             "memberId": peer.id.loomValue, "initialTag": .string(participant.participant.rank ?? ""),
+             "memberName": .string(peer.compactDisplayTitle), "isSelf": .bool(peer.id == context?.peerId),
+@@ -73,7 +67,26 @@
+ 
+     func attach(_ screen: LoomScreenController) {
+         screen.analyticsContext = origin
+-        _ = screen.hostObject("peers.memberRankParticipant") { [participant] in Atomic(value: participant) }
++    }
++
++    func observe(_ read: LoomReadRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> (() -> Void)? { nil }
++    func perform(_ action: LoomActionRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool { false }
++    func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
++        guard case let .setMemberRank(key, user, tag) = write.fields else { return false }
++        guard let id = backend.peerId(key) else { call.fail("invalid"); return true }
++        call.waiveTimeout()
++        backend.whenVisible(id, otherwise: { call.fail("hidden") }) { [weak backend, participant] in
++            guard let backend else { return }
++            guard let member = backend.peerId(user) else { return call.fail("invalid") }
++            backend.whenVisible(member, otherwise: { call.fail("hidden") }) { [weak backend] in
++                guard let backend else { return }
++                let rank = tag.isEmpty ? nil : tag
++                let request = backend.hooks.context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: participant)
++                    ?? (backend.engine.peers.updateChatRank(peerId: id, userId: member, rank: rank) |> map { _ in () })
++                backend.complete(call, request)
++            }
++        }
++        return true
+     }
+ 
+     private func message(source: String, width: CGFloat) -> TagPreviewMessage? {
+@@ -87,11 +100,10 @@
+         if let cachedMessage, cachedMessage.tag == tag, cachedMessage.width == width, cachedMessage.presentation === presentation {
+             return cachedMessage
+         }
+-        let rankType: PeerModerationTagRankType
+-        if case .creator = participant.participant { rankType = .owner } else { rankType = participant.participant.adminInfo != nil ? .admin : .none }
+-        let message = TagPreviewMessage(width: width, context: context, peer: peer, tag: tag, rankType: rankType, presentation: presentation) { [weak self] in self?.viewport ?? .zero }
+-        cachedMessage = message
+-        return message
++        let item = PeerModerationHooks.makeTagPreviewItem(width, context, participant, tag, L.channelParticipant.previewMessage, presentation) { [weak self] in self?.viewport ?? .zero }
++        _ = item.makeSize(width, oldWidth: 0)
++        cachedMessage = TagPreviewMessage(item: item, width: width, tag: tag, presentation: presentation)
++        return cachedMessage
+     }
+ 
+     private func mount(_ message: TagPreviewMessage) -> LoomView? {
+--- a/packages/PeerModerationUI/Sources/PeerModerationUI/PeerModerationLoomScreens.swift
++++ b/packages/PeerModerationUI/Sources/PeerModerationUI/PeerModerationLoomScreens.swift
+@@ -15,14 +15,8 @@
+ import TelegramTheme
+ import TelegramUtils
+ 
+-public enum PeerModerationTagRankType {
+-    case none
+-    case admin
+-    case owner
+-}
+-
+ public enum PeerModerationHooks {
+-    public static var makeTagPreviewItem: (CGFloat, any AccountContextProtocol, Peer, String, PeerModerationTagRankType, String, TelegramPresentationTheme, @escaping () -> NSRect) -> HostedRowItem = { width, _, _, _, _, _, _, _ in
++    public static var makeTagPreviewItem: (CGFloat, any AccountContextProtocol, RenderedChannelParticipant, String, String, TelegramPresentationTheme, @escaping () -> NSRect) -> HostedRowItem = { width, _, _, _, _, _, _ in
+         HostedRowItem(NSSize(width: width + 40, height: 0), stableId: UInt32.random(in: .min ... .max))
+     }
+ }
+--- a/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
++++ b/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
+@@ -2321,7 +2321,7 @@
+             guard let id = peerId(inputAdminId) else { return call.fail("invalid") }
+             complete(call, engine.peers.checkOwnershipTranfserAvailability(memberId: id), error: Self.ownershipTransferErrorCode)
+         case .aiAcceptPairing, .aiProfileAddAgent, .aiProfileRemoveAgent: call.fail("unsupported")
+-        case .toggleAntispam(let inputPeerId, _), .unblock(let inputPeerId), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .linkCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setDiscussionLink(let inputPeerId, _, _), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .createForumTopic(let inputPeerId, _, _, _), .editForumTopic(let inputPeerId, _, _, _, _), .setVisibility(let inputPeerId, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .setMemberRank(let inputPeerId, _, _), .addMembers(let inputPeerId, _), .setReactions(let inputPeerId, _):
++        case .toggleAntispam(let inputPeerId, _), .unblock(let inputPeerId), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .linkCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setDiscussionLink(let inputPeerId, _, _), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .createForumTopic(let inputPeerId, _, _, _), .editForumTopic(let inputPeerId, _, _, _, _), .setVisibility(let inputPeerId, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .addMembers(let inputPeerId, _), .setReactions(let inputPeerId, _):
+             guard let id = peerId(inputPeerId) else { return call.fail("invalid") }
+             call.waiveTimeout()
+             whenVisible(id, otherwise: { call.fail("hidden") }) { [weak self] in self?.write(on: id, requestWrite, call) }
+@@ -2469,15 +2469,6 @@
+             complete(call, edit |> then(visibility), error: { "\($0)" })
+         case .setVisibility(_, let inputSettings):
+             setPeerVisibility(id, inputSettings, call)
+-        case .setMemberRank(_, let inputMember, let inputRank):
+-            guard let member = peerId(inputMember) else { return call.fail("invalid") }
+-            let rank = inputRank.isEmpty ? nil : inputRank
+-            whenVisible(member, otherwise: { call.fail("hidden") }) { [weak self] in
+-                guard let self else { return }
+-                let participant = (self.hooks.hostObject("peers.memberRankParticipant", call) as? Atomic<RenderedChannelParticipant>)?.with { $0 }
+-                let request = participant.flatMap { self.hooks.context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: $0) } ?? (self.engine.peers.updateChatRank(peerId: id, userId: member, rank: rank) |> map { _ in () })
+-                self.complete(call, request)
+-            }
+         case .setReactions(_, let fields):
+             let allowed: PeerAllowedReactions
+             switch fields["allowed"] {

@@ -1,0 +1,101 @@
+name: Check page-owned moderation requests
+on:
+  push:
+    branches: [experiment/check-moderation-3885]
+permissions:
+  contents: read
+env:
+  BASE: 9c279b63721d41f99034dee16f18dcc2ed872365
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  check:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the original callers and apply only the intended change
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git grep -nE 'peers\.(moderation|setMemberRank|setMemberRights|setSlowMode|setMembersHidden|setDefaultRights|setPaidMessagePrice|setBoostsToUnrestrict)\(' -- '*.loom' | cut -c1-185
+          git grep -nE 'PeerModerationTagRankType|makeTagPreviewItem|peers.memberRankParticipant|pendingUpgrade|extension LoomPageBackend' -- '*.swift' | cut -c1-185
+          git ls-tree HEAD packages/Loom submodules/telegram-ios
+          git apply --index --whitespace=error experiments/peer-requests/preview.patch
+          git diff --cached --check
+          git diff --cached --stat
+          swift --version
+          git diff --cached --name-only -- '*.swift' | xargs -n1 swiftc -frontend -parse
+          if git grep -nE 'PeerModerationTagRankType|peers.memberRankParticipant' -- '*.swift'; then exit 1; fi
+      - name: Loom and Dictator sources
+        run: |
+          git update-ref refs/remotes/origin/loom "$BASE"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Lints
+        run: |
+          python3 -I - <<'PY'
+          import re, subprocess, sys
+          names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
+          GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
+          def start(folder, name):
+              extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
+              return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          def finish(jobs):
+              return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
+          def problems(text):
+              sizes, lines = {}, set()
+              for line in text.splitlines():
+                  match = GREW.match(line)
+                  if match:
+                      sizes[match[1]] = int(match[2])
+                  elif not re.match(r"Swift lines:|lint-deps: \d", line):  # totals, not problems
+                      line = re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)  # run time
+                      lines.add(re.sub(r":\d+(?::\d+)?:", ":", line))
+              return sizes, lines
+          results = finish({n: start(".", n) for n in names})
+          failed = [n for n in names if results[n][1]]
+          # A problem that loom already has is not this pull request's.
+          # Swift growth is reported but never fails (owner, 2026-12-21).
+          if failed:
+              base = "../loom-base"
+              subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+              for path in ("packages/Loom", "tools/agent-harness"):
+                  subprocess.run(["rm", "-rf", f"{base}/{path}"], check=True)
+                  subprocess.run(["cp", "-R", path, f"{base}/{path}"], check=True)
+              before = finish({n: start(base, n) for n in failed})
+          bad = False
+          for name in names:
+              text, code = results[name]
+              if not code:
+                  print("ok", name)
+                  continue
+              fresh = [text[-6000:]]
+              if before[name][1]:
+                  (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
+                  fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
+                  fresh += sorted(lines - old_lines)
+              if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
+                  print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
+                  continue
+              if fresh:
+                  bad = True
+                  print(f"FAILED {name}", *fresh, sep="\n  ")
+              else:
+                  print("ok", name, "(loom has open problems here, none added)")
+          sys.exit(bad)
+          PY
+      - name: Run portable moderation rules
+        if: success() || failure()
+        run: swift test --package-path packages/PeerModerationUI
