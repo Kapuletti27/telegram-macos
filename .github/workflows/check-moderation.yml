@@ -18,20 +18,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify the original callers and apply only the intended change
         env:
           MACHINE: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$MACHINE" = github-hosted
-          test "$(git rev-parse HEAD^)" = "$BASE"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --quiet "$BASE" HEAD -- packages tools
           git grep -nE 'peers\.(moderation|setMemberRank|setMemberRights|setSlowMode|setMembersHidden|setDefaultRights|setPaidMessagePrice|setBoostsToUnrestrict)\(' -- '*.loom' | cut -c1-185
           git grep -nE 'PeerModerationTagRankType|makeTagPreviewItem|peers.memberRankParticipant|pendingUpgrade|extension LoomPageBackend' -- '*.swift' | cut -c1-185
           git ls-tree HEAD packages/Loom submodules/telegram-ios
           git apply --index --whitespace=error experiments/peer-requests/preview.patch
           git diff --cached --check
           git diff --cached --stat
+          git diff --cached --numstat -- '*.swift' | awk '{ delta += $1 - $2 } END { print "Swift net", delta; exit(delta > 0) }'
+          git ls-files -s packages/PeerModerationUI | wc -l
           swift --version
           git diff --cached --name-only -- '*.swift' | xargs -n1 swiftc -frontend -parse
           if git grep -nE 'PeerModerationTagRankType|peers.memberRankParticipant' -- '*.swift'; then exit 1; fi
