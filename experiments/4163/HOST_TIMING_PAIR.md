@@ -72,3 +72,41 @@ Workflow YAML parsed with PyYAML BaseLoader; asserted exact fork/branch/path,
 read-only permissions, single standard hosted runner, no matrix, no secrets
 or persisted credentials. PowerShell and actual Windows full-client
 execution have not been verified locally. No performance result is claimed.
+
+## Follow-up: canonical input paths (2026-12-29 MSK)
+
+Windows hosted run [52384700684](https://github.com/Kapuletti27/Loom/actions/runs/52384700684)
+stopped at the initial synthetic unit tests (70 discovered, 67 passed,
+one error, two pinned-source checks skipped before checkout).
+`test_full_simulated_series_validates_binary_and_stamp` raised
+`Unexpected application executable`; the production build was not reached.
+The logs do not establish the exact spelling of the Windows temporary path.
+
+Reproduced the same failure locally with an existing directory followed by
+`..` in the checkout path. The comparator resolved the reported executable
+but compared it against a lexical scratch path when called directly.
+Normalize root, engine and log paths once at the common entry point, before
+the containment check; the CLI uses the same entry point. The executable
+name, existence, location, identity, marker, stamp, output and timeline
+checks are unchanged. Added an aliased log-path regression test ensuring
+an output directory inside the input checkout is rejected before creation.
+
+Linux x86_64 / Python 3.12.16, exact pinned source copies:
+
+```text
+$ python3 -B -m unittest discover -v
+# Original comparator with the strengthened tests:
+ERROR: test_canonical_log_path_keeps_containment_check
+ERROR: test_full_simulated_series_validates_binary_and_stamp
+RuntimeError: Unexpected application executable
+Ran 71 tests
+FAILED (errors=2)
+
+# Corrected comparator, same tests:
+Ran 71 tests
+OK
+```
+
+The simulated nine-observation series still checks the executable and all
+marker/stamp transitions; both pinned sources were audited. No actual
+Windows build duration, full-client launch, or improvement is claimed.

@@ -80,8 +80,12 @@ class CompareTests(unittest.TestCase):
 
     def test_full_simulated_series_validates_binary_and_stamp(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            root, engine, logs = base / "client", base / "engine", base / "logs"
+            base = Path(tmp).resolve()
+            alias = base / "alias"
+            alias.mkdir()
+            # Exercise different lexical paths to the same checkout: Windows
+            # may also spell a temporary directory with an 8.3 alias.
+            root, engine, logs = (alias / ".." / name for name in ("client", "engine", "logs"))
             engine.mkdir()
             source = root / "packages/Loom/Sources/LoomCore/VoiceBlob.swift"
             source.parent.mkdir(parents=True)
@@ -94,9 +98,10 @@ class CompareTests(unittest.TestCase):
             for path, data in ((exe, b"MZ"), (helper, b"old"), (stamp, b"old")):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
-            observed = []
+            observed, working_dirs = [], []
             def simulate(argv, cwd, stdout, stderr):
-                self.assertEqual(cwd, root)
+                self.assertEqual(cwd.resolve(), root.resolve())
+                working_dirs.append(cwd)
                 current = c.re.search(c.PREFIX + rb"[A-Za-z0-9_]*", source.read_bytes())
                 marker = current[0] if current else b""
                 changed = exe.read_bytes() != b"MZ" + marker
@@ -118,11 +123,27 @@ class CompareTests(unittest.TestCase):
                  patch.object(c.subprocess, "run", side_effect=simulate), patch.object(c.measure, "report"):
                 c.run(root, engine, logs, 4)
             self.assertEqual(observed, [False] * 5 + [True] * 4)
+            self.assertEqual(working_dirs, [root.resolve()] * 9)
             rows = [json.loads(line) for line in (logs / "results.jsonl").read_text().splitlines()]
             self.assertEqual(len(rows), 9)
             self.assertEqual(len([row for row in rows if "timeline" in row]), 4)
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(stamp.read_bytes(), b"old")
+
+    def test_canonical_log_path_keeps_containment_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = base / "client"
+            root.mkdir()
+            engine = base / "engine"
+            engine.mkdir()
+            outside = base / "outside"
+            outside.mkdir()
+            logs = outside / ".." / "client" / "logs"
+            with patch.object(c, "checked_source", return_value=(None, b"", "digest")):
+                with self.assertRaisesRegex(RuntimeError, "Logs must be outside inputs"):
+                    c.run(root, engine, logs, 4)
+            self.assertFalse((root / "logs").exists())
 
     def test_current_pinned_source(self):
         path = Path(__file__).with_name("VoiceBlob.pinned.swift")

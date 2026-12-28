@@ -89,6 +89,7 @@ def order(source, original, sample):
 
 def run(root, engine, logs, jobs):
     require(jobs in (2, 4), "Use fixed jobs 2 or 4")
+    root, engine, logs = (path.resolve() for path in (root, engine, logs))
     source, original, digest = checked_source(root)
     require(not logs.is_relative_to(root) and not logs.is_relative_to(engine), "Logs must be outside inputs")
     logs.mkdir(parents=True, exist_ok=False)
@@ -181,4 +182,4 @@ if __name__ == "__main__":
     parser.add_argument("logs", type=Path)
     parser.add_argument("jobs", type=int, choices=(2, 4))
     args = parser.parse_args()
-    run(args.root.resolve(), args.engine.resolve(), args.logs.resolve(), args.jobs)
+    run(args.root, args.engine, args.logs, args.jobs)
