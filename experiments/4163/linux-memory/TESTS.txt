@@ -1,0 +1,26 @@
+Python 3.12.16
+Linux x86_64
+test_cgroup_path_escape_rejected (test_measure_cgroup.MeasureCgroupTests.test_cgroup_path_escape_rejected) ... ok
+test_cgroup_path_namespace_root (test_measure_cgroup.MeasureCgroupTests.test_cgroup_path_namespace_root) ... ok
+test_changed_affinity_rejected (test_measure_cgroup.MeasureCgroupTests.test_changed_affinity_rejected) ... ok
+test_child_scope_rejected (test_measure_cgroup.MeasureCgroupTests.test_child_scope_rejected) ... ok
+test_failure_keeps_status_and_oom (test_measure_cgroup.MeasureCgroupTests.test_failure_keeps_status_and_oom) ... ok
+test_limit_changed_rejected (test_measure_cgroup.MeasureCgroupTests.test_limit_changed_rejected) ... ok
+test_memory_event_missing_rejected (test_measure_cgroup.MeasureCgroupTests.test_memory_event_missing_rejected) ... ok
+test_memory_limit_mismatch_rejected (test_measure_cgroup.MeasureCgroupTests.test_memory_limit_mismatch_rejected) ... ok
+test_old_peak_not_attributed (test_measure_cgroup.MeasureCgroupTests.test_old_peak_not_attributed) ... ok
+test_other_process_rejected (test_measure_cgroup.MeasureCgroupTests.test_other_process_rejected) ... ok
+test_peak_absolute_not_difference (test_measure_cgroup.MeasureCgroupTests.test_peak_absolute_not_difference) ... ok
+test_peak_reset_rejected (test_measure_cgroup.MeasureCgroupTests.test_peak_reset_rejected) ... ok
+test_pressure_total_delta (test_measure_cgroup.MeasureCgroupTests.test_pressure_total_delta) ... ok
+test_real_child_output_and_exit_status_with_fixture (test_measure_cgroup.MeasureCgroupTests.test_real_child_output_and_exit_status_with_fixture) ... ok
+test_reset_counter_rejected (test_measure_cgroup.MeasureCgroupTests.test_reset_counter_rejected) ... ok
+test_swap_peak_available (test_measure_cgroup.MeasureCgroupTests.test_swap_peak_available) ... ok
+test_unified_membership_required (test_measure_cgroup.MeasureCgroupTests.test_unified_membership_required) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.103s
+
+OK
+Current environment fallback status: 2
+{"schema": 1, "valid": false, "error": "cgroup membership not visible from mount"}

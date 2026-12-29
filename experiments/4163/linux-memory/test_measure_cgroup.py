@@ -1,0 +1,137 @@
+import io
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import sys
+import unittest
+from unittest.mock import patch
+
+from measure_cgroup import cgroup_path, counter_delta, record
+
+
+class MeasureCgroupTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.scope = Path(self.tmp.name) / "cg"
+        self.scope.mkdir()
+        self.files = {
+            "cgroup.controllers": "cpu memory",
+            "cgroup.procs": "42\n", "memory.max": "8589934592",
+            "memory.swap.max": "0", "cpu.max": "max 100000",
+            "memory.current": "100", "memory.peak": "200",
+            "memory.swap.current": "0", "memory.events": "oom 0\noom_kill 0\n",
+            "memory.swap.events": "fail 0\n",
+            "memory.pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=20\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=5",
+            "memory.stat": "pgmajfault 2\npgscan 4\npgsteal 3",
+        }
+        self.write(self.files)
+
+    def write(self, values):
+        for name, value in values.items():
+            (self.scope / name).write_text(value)
+
+    def measure(self, changes=None, status=0):
+        def runner(command, **opts):
+            self.assertEqual(command, ["build", "--jobs", "2"])
+            self.assertFalse(opts["check"])
+            self.write(changes or {})
+            return SimpleNamespace(returncode=status)
+        clock = iter([1.0, 4.5])
+        return record(self.scope, 8589934592, ["build", "--jobs", "2"],
+                      io.StringIO(), pid=42, runner=runner, clock=lambda: next(clock))
+
+    def test_cgroup_path_namespace_root(self):
+        member = Path(self.tmp.name) / "membership"
+        member.write_text("0::/\n")
+        self.assertEqual(cgroup_path(member, self.scope), self.scope)
+
+    def test_cgroup_path_escape_rejected(self):
+        member = Path(self.tmp.name) / "membership"
+        member.write_text("0::/..\n")
+        with self.assertRaisesRegex(ValueError, "not visible"):
+            cgroup_path(member, self.scope)
+
+    def test_unified_membership_required(self):
+        member = Path(self.tmp.name) / "membership"
+        member.write_text("2:memory:/\n")
+        with self.assertRaisesRegex(ValueError, "unified"):
+            cgroup_path(member, self.scope)
+
+    def test_peak_absolute_not_difference(self):
+        r = self.measure({"memory.peak": "900", "memory.current": "180",
+                          "memory.stat": "pgmajfault 5\npgscan 7\npgsteal 3"})
+        self.assertEqual(r["scope_peak_bytes"], 900)
+        self.assertEqual(r["wall_seconds"], 3.5)
+        self.assertEqual(r["delta"]["stat"]["pgmajfault"], 3)
+        self.assertIsNone(r["delta"]["stat"]["pswpin"])
+        self.assertIsNone(r["after"]["swap_peak"])
+
+    def test_real_child_output_and_exit_status_with_fixture(self):
+        with tempfile.TemporaryFile(mode='w+') as log:
+            r = record(self.scope, 8589934592,
+                       [sys.executable, '-c', 'print(42); raise SystemExit(7)'],
+                       log, pid=42)
+            log.seek(0)
+            self.assertEqual(log.read().strip(), '42')
+        self.assertEqual(r['status'], 7)
+        self.assertIsNone(r['scope_peak_bytes'])
+
+    def test_old_peak_not_attributed(self):
+        self.assertIsNone(self.measure()["scope_peak_bytes"])
+
+    def test_memory_limit_mismatch_rejected(self):
+        self.write({"memory.max": "max"})
+        with self.assertRaisesRegex(ValueError, "different"):
+            self.measure()
+
+    def test_other_process_rejected(self):
+        self.write({"cgroup.procs": "42\n43\n"})
+        with self.assertRaisesRegex(ValueError, "only the measurement"):
+            self.measure()
+
+    def test_child_scope_rejected(self):
+        (self.scope / "child").mkdir()
+        with self.assertRaisesRegex(ValueError, "leaf"):
+            self.measure()
+
+    def test_limit_changed_rejected(self):
+        with self.assertRaisesRegex(ValueError, "scope limits changed"):
+            self.measure({"cpu.max": "200000 100000"})
+
+    def test_memory_event_missing_rejected(self):
+        (self.scope / "memory.events").unlink()
+        with self.assertRaisesRegex(ValueError, "events unavailable"):
+            self.measure()
+
+    def test_failure_keeps_status_and_oom(self):
+        r = self.measure({"memory.events": "oom 1\noom_kill 1\n"}, status=-9)
+        self.assertEqual(r["status"], -9)
+        self.assertEqual(r["delta"]["events"]["oom_kill"], 1)
+
+    def test_pressure_total_delta(self):
+        r = self.measure({"memory.pressure": "some avg10=0.1 total=50\nfull avg10=0.1 total=9"})
+        self.assertEqual(r["delta"]["pressure_us"], {"some": 30, "full": 4})
+
+    def test_reset_counter_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-monotonic"):
+            counter_delta({"oom": 2}, {"oom": 1})
+
+    def test_changed_affinity_rejected(self):
+        with patch("measure_cgroup.os.sched_getaffinity", side_effect=[{0, 1}, {0}]):
+            with self.assertRaisesRegex(ValueError, "affinity changed"):
+                self.measure()
+
+    def test_peak_reset_rejected(self):
+        with self.assertRaisesRegex(ValueError, "peak decreased"):
+            self.measure({"memory.peak": "199"})
+
+    def test_swap_peak_available(self):
+        self.write({"memory.swap.peak": "10"})
+        r = self.measure({"memory.swap.peak": "11", "memory.swap.current": "3"})
+        self.assertEqual(r["after"]["swap_peak"], 11)
+        self.assertEqual(r["after"]["swap_current"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
