@@ -60,21 +60,41 @@ a failed trial. Never pool such trials with successful builds. A successful
 qualification only checks the measurement path. Repeat the checks on the
 worker used for actual builds.
 
-## Build plan
+## Pinned warm-build comparison
 
-On one standard free Linux hosted runner, first prove that dedicated scopes
-are visible and collect a small native memory/exit-status smoke test; if the
-runner's controls don't support this, stop rather than report misleading
-measurements. Establish a full pinned client/Loom/engine baseline outside
-the measured series. Use the same build tree and source restoration for each
-run; isolate the memory experiment without changing CPU affinity or jobs
-flags elsewhere. At each supported budget, compare the actual default
-job count against a fixed smaller positive count in the same constrained
-environment. Discard none of the failure records. At least three alternating
-pairs per variant with identical edit/undo and no-change controls, verified
-executable and relevant stamps before/after, output and source integrity.
-Use full-driver wall time and explicit phases, do not conflate helpers with
-the application or claim speedup from a single run. Report median/range,
-failed/OOM runs, pressure and available swap counters. If there is no
-meaningful win, retain existing default behavior. An actual code change
-would need independent review and a current full application sample check.
+The Ubuntu job for this fork is in Kapuletti27/Loom on branch
+`experiment/linux-memory-scheduling-4163`, workflow
+`.github/workflows/warm-linux-memory-4163.yml`. It checks out three pinned
+sources and runs the probe from a separate checkout.
+
+- Telegram client `6884dfa840d54df5a4e3afb10adeebb278990d31`
+- Loom gitlink `0632493b11fe8f18b3ade96536981f67b4f494f7`
+- Public Telegram-iOS `ab2c2ee06f717e6dbec69c5429e68085cc60f389`
+
+This is an earlier public build combination. The latest pair had reported
+engine API mismatches (telegram-macos #7077 and #7135). Do not use this
+baseline alone to justify a change on the current branch.
+
+`warm_builds.py` stages no dependencies. After the workflow stages them, it
+calls the stock TelegramHost driver, using one Debug build tree. It requires
+a genuine unchanged-build hit after warm-up. The driver supplies its own
+default worker count. Each of three pairs compares that count with half as
+many jobs, in alternating order. Each configuration has three phases.
+
+1. Insert an ephemeral string in the implementation of ChatListRow.init.
+2. Restore the original source bytes and rebuild.
+3. Run again without edits and require the existing program and stamp.
+
+Each trial uses a separate 8 GiB service with swap disabled. Both counts are
+explicit, and the environment stays fixed. A source change must change the
+input and output stamps and toggle the marker inside the linked ELF. A control
+must preserve the stamp, executable metadata and exact no-change notice.
+A failed trial stops the series. Keep its evidence and do not infer a speedup
+or the outcome of unattempted trials. Job logs contain the machine details,
+raw reports, checks, wall-time medians and ranges for complete series.
+The final offline sample is a startup check only.
+
+The memory peak includes charged cache and the wrapper. Shared pages may
+already be charged to another cgroup. This measures a warm build under a
+per-service memory budget, not an entire low-memory laptop. No default or
+shipping code is changed by this experiment.
