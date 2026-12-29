@@ -164,6 +164,35 @@ class MeasureCgroupTests(unittest.TestCase):
         self.assertEqual(r["after"]["swap_peak"], 11)
         self.assertEqual(r["after"]["swap_current"], 3)
 
+    def test_deadline_preserves_counters_and_reaps_child(self):
+        with tempfile.TemporaryFile(mode="w+") as log:
+            cmd = [sys.executable, "-c", "import time; print(42, flush=True); time.sleep(60)"]
+            r = record(self.scope, 8589934592, cmd, log, pid=42, timeout_seconds=1)
+            log.seek(0)
+            self.assertEqual(log.read().strip(), "42")
+        self.assertTrue(r["timed_out"])
+        self.assertEqual(r["status"], -9)
+        self.assertEqual(r["timeout_seconds"], 1)
+        self.assertGreaterEqual(r["wall_seconds"], 1)
+        self.assertEqual(r["delta"]["events"]["oom_kill"], 0)
+
+    def test_exit_124_is_not_deadline_evidence(self):
+        with tempfile.TemporaryFile() as log:
+            cmd = [sys.executable, "-c", "raise SystemExit(124)"]
+            r = record(self.scope, 8589934592, cmd, log, pid=42, timeout_seconds=5)
+        self.assertFalse(r["timed_out"])
+        self.assertEqual(r["status"], 124)
+
+    def test_leftover_process_rejected_after_deadline(self):
+        def leftover(command, log, seconds, evidence):
+            evidence["timed_out"] = True
+            self.write({"cgroup.procs": "42 99"})
+            return -9
+        with patch("measure_cgroup.bounded_run", leftover):
+            with self.assertRaisesRegex(ValueError, "only the measurement wrapper"):
+                record(self.scope, 8589934592, ["build"], io.StringIO(),
+                       pid=42, timeout_seconds=1)
+
 
 if __name__ == "__main__":
     unittest.main()

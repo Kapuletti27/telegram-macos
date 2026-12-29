@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import signal
 import subprocess
 import time
 
@@ -110,8 +111,31 @@ def counter_delta(before, after):
     return result
 
 
+def bounded_run(command, log, seconds, evidence):
+    """Keep the measuring parent alive to read final counters on expiry."""
+    if seconds <= 0:
+        raise ValueError("positive deadline required")
+    evidence.update(timeout_seconds=seconds, timed_out=False)
+    with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                          start_new_session=True) as child:
+        try:
+            return child.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            # Only this trial's new process group. A child that started its
+            # own session must still pass the exclusive-leaf check below.
+            evidence["timed_out"] = True
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            status = child.wait()
+            # Allow killed descendants to leave cgroup.procs before checking.
+            time.sleep(1)
+            return status
+
+
 def record(scope, expected, command, log, pid=None, runner=subprocess.run,
-           clock=time.monotonic, evidence=None):
+           clock=time.monotonic, evidence=None, timeout_seconds=None):
     evidence = {} if evidence is None else evidence
     pid = os.getpid() if pid is None else pid
     require_dedicated(scope, pid, expected)
@@ -121,7 +145,10 @@ def record(scope, expected, command, log, pid=None, runner=subprocess.run,
     evidence.update(scope=str(scope), limits=limit_before, affinity=affinity, before=before)
     check_events(before)
     start = clock()
-    status = runner(command, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+    if timeout_seconds is None:
+        status = runner(command, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+    else:
+        status = bounded_run(command, log, timeout_seconds, evidence)
     elapsed = clock() - start
     evidence.update(status=status, wall_seconds=elapsed)
     after = snapshot(scope)
@@ -152,6 +179,7 @@ def record(scope, expected, command, log, pid=None, runner=subprocess.run,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--memory-max-bytes", type=int, required=True)
+    parser.add_argument("--timeout-seconds", type=int)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("command", nargs=argparse.REMAINDER)
@@ -172,7 +200,7 @@ def main():
     with args.result.open("x") as result, args.log.open("x") as log:
         try:
             data = record(cgroup_path(), args.memory_max_bytes, command, log,
-                          evidence=evidence)
+                          evidence=evidence, timeout_seconds=args.timeout_seconds)
         except (OSError, ValueError) as exc:
             json.dump({"schema": 1, "valid": False, "command": command,
                        "error": str(exc), **evidence}, result)

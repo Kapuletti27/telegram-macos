@@ -5,7 +5,38 @@ in an 8 GiB leaf, without sustained pressure. This is a **different
 workload**, not a rerun of the private ChatListRow edit. It does not change
 production scheduling.
 
-## Proposed hosted Linux trial
+## Deadline correction after run 52525766628
+
+On 2026-12-29 the [Linux job](https://github.com/Kapuletti27/Loom/actions/runs/52525766628/job/162506370656)
+at Loom workflow 724a49a0 and probe 35eaf0ed prepared TelegramHost
+6884dfa8 with Loom 0632493b and public iOS ab2c2ee0. Baseline preparation
+took 4854.12, 136.42 and 1.50 seconds. The 4-job clean trial began at
+14:31:33 UTC. The 210-minute step expired before a response. The final
+listing showed a 145 KiB log and an empty 4-cold.json. There was no
+2-job trial or offline sample. The cause of the long build, its memory
+peak and OOM status are unknown. Do not use this as a timing pair.
+
+Both compiles now have the same 95-minute deadline. Each no-change
+control has three minutes, leaving 14 minutes for overhead in the same
+210-minute step. The deadline applies only to opted-in measurements.
+The parent stays alive to capture counters after terminating the new
+process group. A timeout is a censored observation, never a build time.
+A natural exit code alone cannot establish expiry. Even after expiry,
+a remaining process in the leaf, a success stamp, a missing peak or
+an invalid measurement stops the comparison. A timed-out control fails.
+The second clean build may proceed after a verified first timeout.
+The timeout includes no evidence that a different job count is faster.
+
+Local verification on Linux x86_64, Python 3.12.16, from this directory:
+
+    python3 -B -m unittest discover -v
+
+44 tests passed before the change. See [52 tests after](DEADLINE_TESTS.txt).
+The real child deadline test uses fixture counters. The updated hosted
+policy, actual compiler process groups, full build and offline sample
+have not yet been verified. No default, source pin or memory limit changed.
+
+## Hosted Linux trial
 
 Use a standard public GitHub-hosted x64 Linux runner, the previously
 qualified cgroup v2 measurement wrapper and a pinned, compatible full
@@ -30,7 +61,7 @@ contents before/after each trial, the default effective CPU affinity,
 fresh scope, unchanged memory/CPU policy, ELF/stamp and link on a successful
 cold trial, and an exact unchanged-build hit afterward. Both job counts
 use the same absolute scratch path. The first owned trial scratch is
-removed before the second; raw reports and logs remain. Non-OOM failures,
+removed before the second; raw reports and logs remain. Failures other than verified deadline expiry or OOM,
 missing records, mismatched input fingerprints and controls stop the
 comparison. A recorded, unsuccessful OOM is a failure, not a speed sample.
 An unrecorded failure is not automatically classified as OOM.

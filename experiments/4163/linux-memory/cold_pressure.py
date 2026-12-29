@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -20,6 +21,9 @@ from warm_builds import HERE, HOST, HIT, MARK, checked, emit, environment, tail
 GIB = 1024 ** 3
 MAX = 8 * GIB
 HIGH = 3 * GIB
+# One 210-minute step: 2 x (95 min compile + 3 min control), 14 min margin.
+COLD_SECONDS = 95 * 60
+CONTROL_SECONDS = 3 * 60
 # Report pressure rather than treating a configured cap as pressure.
 MIN_FULL_US = 1_000_000
 PYTHON = "/usr/bin/python3"
@@ -70,8 +74,15 @@ def app_snapshot(scratch):
                 outputs=record["outputs"])
 
 
-def result_summary(report, status, unit, command):
+def result_summary(report, status, unit, command, deadline=None):
     checked(report.get("valid") is True, "invalid measurement")
+    if deadline is not None:
+        checked(report.get("timeout_seconds") == deadline and
+                type(report.get("timed_out")) is bool, "missing or wrong deadline")
+    timed_out = report.get("timed_out", False)
+    if timed_out:
+        checked(deadline is not None and report["wall_seconds"] >= deadline and
+                report["status"] == -signal.SIGKILL, "inconsistent deadline evidence")
     checked(Path(report["scope"]).name == unit and report["command"] == command, "wrong trial")
     limits = report["limits"]
     checked((limits["memory.max"], limits["memory.high"], limits["memory.swap.max"]) ==
@@ -91,7 +102,7 @@ def result_summary(report, status, unit, command):
     checked(report["scope_peak_bytes"] is not None and report["wall_seconds"] > 0,
             "missing peak or elapsed time")
     return dict(seconds=report["wall_seconds"], peak_bytes=report["scope_peak_bytes"],
-                status=report["status"], high=events["high"], max=events["max"],
+                timed_out=timed_out, status=report["status"], high=events["high"], max=events["max"],
                 oom=oom, some_us=pressure["some"], full_us=pressure["full"],
                 pressure_reached=bool((events["high"] or events["max"]) and
                                       pressure["full"] >= MIN_FULL_US),
@@ -101,20 +112,22 @@ def result_summary(report, status, unit, command):
 def measure(root, folder, label, cmd, env):
     unit = f"tg4163-cold-{os.getpid()}-{label}.service"
     log, result = folder / (label + ".log"), folder / (label + ".json")
+    deadline = COLD_SECONDS if label.endswith("-cold") else CONTROL_SECONDS
     service = ["sudo", "-n", "systemd-run", "--wait", "--pipe", "--collect", "--quiet",
                "--service-type=exec", "--unit", unit, "--working-directory", str(root),
                "--uid", str(os.getuid()), "--gid", str(os.getgid()), "-p", "CPUWeight=100",
                "-p", f"MemoryMax={MAX}", "-p", f"MemoryHigh={HIGH}", "-p", "MemorySwapMax=0",
                "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()),
                PYTHON, "-B", str(HERE / "measure_cgroup.py"),
+               "--timeout-seconds", str(deadline),
                "--memory-max-bytes", str(MAX), "--log", str(log), "--result", str(result),
                "--", *cmd]
-    emit("cold_start", label=label, free_bytes=shutil.disk_usage(folder).free)
+    emit("cold_start", label=label, deadline=deadline, free_bytes=shutil.disk_usage(folder).free)
     status = subprocess.run(service, check=False).returncode
     try:
         raw = result.read_text() if result.is_file() else ""
         emit("cold_response", label=label, supervisor=status, raw=raw)
-        summary = result_summary(json.loads(raw), status, unit, cmd)
+        summary = result_summary(json.loads(raw), status, unit, cmd, deadline)
         if status:
             tail(log)
         return summary, log.read_text(errors="replace")
@@ -137,9 +150,10 @@ def compare(root, folder, scratch, helpers, cmd, env, jobs, run=measure):
         checked(helpers_digest(scratch / "helpers") == fingerprint and
                 helpers_digest(helpers) == fingerprint, "helper bytes changed")
         if report["status"] != 0:
-            checked(report["oom"], "non-OOM build failure; stop comparison")
+            checked(report["oom"] or report["timed_out"], "non-OOM build failure; stop comparison")
             checked(not (scratch / "last-build.json").exists(), "failed build left success stamp")
-            samples.append(dict(jobs=count, outcome="oom", **report))
+            outcome = "timeout" if report["timed_out"] else "oom"
+            samples.append(dict(jobs=count, outcome=outcome, **report))
         else:
             checked(HIT not in log.splitlines() and "Linking Telegram" in log,
                     "cold trial did not link Telegram")

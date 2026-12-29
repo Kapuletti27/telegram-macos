@@ -158,3 +158,50 @@ class ColdTrials(unittest.TestCase):
             return summary, log
         with self.assertRaisesRegex(ValueError, "helper bytes changed"):
             self.run_pair(changed)
+
+    def test_timed_out_first_trial_still_runs_second_and_control(self):
+        def expires(*args):
+            if args[2] == "4-cold":
+                r = raw(-9)
+                r.update(timeout_seconds=c.COLD_SECONDS, timed_out=True,
+                         wall_seconds=c.COLD_SECONDS + 1)
+                return c.result_summary(r, 1, "unit.service", ["build"], c.COLD_SECONDS), ""
+            return self.fake(*args)
+        first, second = self.run_pair(expires)
+        self.assertEqual(first["outcome"], "timeout")
+        self.assertFalse(first["oom"])
+        self.assertNotIn("control_seconds", first)
+        self.assertEqual(second["outcome"], "built")
+        self.assertEqual(self.events, ["2-cold", "2-control"])
+
+    def test_timeout_with_stamp_aborts_before_scratch_reuse(self):
+        def late(*args):
+            r, log = self.fake(*args)
+            r.update(status=-9, timed_out=True)
+            return r, log
+        with self.assertRaisesRegex(ValueError, "success stamp"):
+            self.run_pair(late)
+        self.assertEqual(self.events, ["4-cold"])
+
+    def test_control_timeout_cannot_pass(self):
+        def late(*args):
+            r, log = self.fake(*args)
+            if args[2].endswith("-control"):
+                r.update(status=-9, timed_out=True)
+            return r, log
+        with self.assertRaisesRegex(ValueError, "invalid no-change control"):
+            self.run_pair(late)
+
+    def test_missing_wrong_or_inconsistent_deadline_fails(self):
+        for fields in ({}, dict(timeout_seconds=40, timed_out=True),
+                       dict(timeout_seconds=42, timed_out="yes"),
+                       dict(timeout_seconds=42, timed_out=True, status=0),
+                       dict(timeout_seconds=42, timed_out=True, status=1),
+                       dict(timeout_seconds=42, timed_out=True, wall_seconds=41)):
+            r = raw(-9)
+            r.update(fields)
+            with self.assertRaisesRegex(ValueError, "deadline"):
+                c.result_summary(r, 1, "unit.service", ["build"], 42)
+
+    def test_pair_fits_workflow_budget(self):
+        self.assertLessEqual(2 * (c.COLD_SECONDS + c.CONTROL_SECONDS), 200 * 60)
