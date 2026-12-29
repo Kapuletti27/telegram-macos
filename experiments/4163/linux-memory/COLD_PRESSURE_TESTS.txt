@@ -1,0 +1,51 @@
+Python 3.12.16
+Linux x86_64
+test_control_must_be_cache_hit (test_cold_pressure.ColdTrials.test_control_must_be_cache_hit) ... ok
+test_drift_is_rejected (test_cold_pressure.ColdTrials.test_drift_is_rejected) ... ok
+test_existing_scratch_is_never_removed (test_cold_pressure.ColdTrials.test_existing_scratch_is_never_removed) ... ok
+test_first_oom_is_not_timing_success (test_cold_pressure.ColdTrials.test_first_oom_is_not_timing_success) ... ok
+test_fresh_same_path_and_controls (test_cold_pressure.ColdTrials.test_fresh_same_path_and_controls) ... ok
+test_helper_drift_is_rejected (test_cold_pressure.ColdTrials.test_helper_drift_is_rejected) ... ok
+test_input_change_is_rejected (test_cold_pressure.ColdTrials.test_input_change_is_rejected) ... ok
+test_other_error_aborts_and_leaves_scratch (test_cold_pressure.ColdTrials.test_other_error_aborts_and_leaves_scratch) ... ok
+test_limit_without_pressure_is_not_pressure (test_cold_pressure.PressureEvidenceTests.test_limit_without_pressure_is_not_pressure) ... ok
+test_mismatched_policy_scope_status_or_missing_psi (test_cold_pressure.PressureEvidenceTests.test_mismatched_policy_scope_status_or_missing_psi) ... ok
+test_oom_is_failure (test_cold_pressure.PressureEvidenceTests.test_oom_is_failure) ... ok
+test_cgroup_path_escape_rejected (test_measure_cgroup.MeasureCgroupTests.test_cgroup_path_escape_rejected) ... ok
+test_cgroup_path_namespace_root (test_measure_cgroup.MeasureCgroupTests.test_cgroup_path_namespace_root) ... ok
+test_changed_affinity_rejected (test_measure_cgroup.MeasureCgroupTests.test_changed_affinity_rejected) ... ok
+test_child_scope_rejected (test_measure_cgroup.MeasureCgroupTests.test_child_scope_rejected) ... ok
+test_failure_keeps_status_and_oom (test_measure_cgroup.MeasureCgroupTests.test_failure_keeps_status_and_oom) ... ok
+test_limit_changed_rejected (test_measure_cgroup.MeasureCgroupTests.test_limit_changed_rejected) ... ok
+test_logs_outside_checkout (test_measure_cgroup.MeasureCgroupTests.test_logs_outside_checkout) ... ok
+test_lost_oom_counter_keeps_failed_trial (test_measure_cgroup.MeasureCgroupTests.test_lost_oom_counter_keeps_failed_trial) ... ok
+test_memory_event_missing_rejected (test_measure_cgroup.MeasureCgroupTests.test_memory_event_missing_rejected) ... ok
+test_memory_limit_mismatch_rejected (test_measure_cgroup.MeasureCgroupTests.test_memory_limit_mismatch_rejected) ... ok
+test_old_peak_not_attributed (test_measure_cgroup.MeasureCgroupTests.test_old_peak_not_attributed) ... ok
+test_oom_counters_required_before_launch (test_measure_cgroup.MeasureCgroupTests.test_oom_counters_required_before_launch) ... ok
+test_other_process_rejected (test_measure_cgroup.MeasureCgroupTests.test_other_process_rejected) ... ok
+test_peak_absolute_not_difference (test_measure_cgroup.MeasureCgroupTests.test_peak_absolute_not_difference) ... ok
+test_peak_reset_rejected (test_measure_cgroup.MeasureCgroupTests.test_peak_reset_rejected) ... ok
+test_pressure_total_delta (test_measure_cgroup.MeasureCgroupTests.test_pressure_total_delta) ... ok
+test_real_child_output_and_exit_status_with_fixture (test_measure_cgroup.MeasureCgroupTests.test_real_child_output_and_exit_status_with_fixture) ... ok
+test_reset_counter_rejected (test_measure_cgroup.MeasureCgroupTests.test_reset_counter_rejected) ... ok
+test_swap_peak_available (test_measure_cgroup.MeasureCgroupTests.test_swap_peak_available) ... ok
+test_throttle_or_group_kill_policy_changed (test_measure_cgroup.MeasureCgroupTests.test_throttle_or_group_kill_policy_changed) ... ok
+test_unified_membership_required (test_measure_cgroup.MeasureCgroupTests.test_unified_membership_required) ... ok
+test_failure_status_and_controls (test_qualify.QualificationTests.test_failure_status_and_controls) ... ok
+test_invalid_scope_or_peak_rejected (test_qualify.QualificationTests.test_invalid_scope_or_peak_rejected) ... ok
+test_swap_or_oom_rejected (test_qualify.QualificationTests.test_swap_or_oom_rejected) ... ok
+test_crash_restores_source (test_warm_builds.WarmTests.test_crash_restores_source) ... ok
+test_different_affinity (test_warm_builds.WarmTests.test_different_affinity) ... ok
+test_environment_drops_per_trial_values (test_warm_builds.WarmTests.test_environment_drops_per_trial_values) ... ok
+test_invalid_or_duplicate_edit_point (test_warm_builds.WarmTests.test_invalid_or_duplicate_edit_point) ... ok
+test_lost_pair (test_warm_builds.WarmTests.test_lost_pair) ... ok
+test_no_change_requires_identical_stamp (test_warm_builds.WarmTests.test_no_change_requires_identical_stamp) ... ok
+test_no_overwrite_on_external_edit (test_warm_builds.WarmTests.test_no_overwrite_on_external_edit) ... ok
+test_stale_link_detected (test_warm_builds.WarmTests.test_stale_link_detected) ... ok
+test_three_balanced_pairs (test_warm_builds.WarmTests.test_three_balanced_pairs) ... ok
+
+----------------------------------------------------------------------
+Ran 44 tests in 0.237s
+
+OK
