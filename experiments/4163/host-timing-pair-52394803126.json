@@ -1,0 +1,911 @@
+{
+  "run_id": 52394803126,
+  "job_id": 162068151209,
+  "evidence_sha": "c3f1e066c3202c25f9eb93bf7d97c689dd683ab4",
+  "runner_sha": "4d9c5c0b6c3fa2a4b78166c21e1999333a523164",
+  "metadata": {
+    "client": "6884dfa840d54df5a4e3afb10adeebb278990d31",
+    "loom": "0632493b11fe8f18b3ade96536981f67b4f494f7",
+    "public_ios": "ab2c2ee06f717e6dbec69c5429e68085cc60f389",
+    "jobs": 4,
+    "driver_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+    "observations": "same-runner wall time, output metadata, helper stamps and executable markers"
+  },
+  "order": [
+    "direct-warm-0",
+    "direct-control-1",
+    "timed-control-2",
+    "timed-control-3",
+    "direct-control-4",
+    "direct-private-1",
+    "direct-undo-1",
+    "timed-private-2",
+    "timed-undo-2"
+  ],
+  "observations": {
+    "direct-warm-0": {
+      "mode": "direct",
+      "case": "warm",
+      "cycle": 0,
+      "seconds": 154.03595589999895,
+      "early_return": false,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        }
+      }
+    },
+    "direct-control-1": {
+      "mode": "direct",
+      "case": "control",
+      "cycle": 1,
+      "seconds": 1.3869018999994296,
+      "early_return": true,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        }
+      }
+    },
+    "timed-control-2": {
+      "mode": "timed",
+      "case": "control",
+      "cycle": 2,
+      "seconds": 1.2411121000004641,
+      "early_return": true,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        }
+      },
+      "timeline": {
+        "driver_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "expected_normalized_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "jobs": 4,
+        "load_ns": 77804200,
+        "phases": {
+          "main": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 511523700,
+            "wall_ns": 1112302800
+          },
+          "main/inputs": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 600779100,
+            "wall_ns": 600779100
+          }
+        },
+        "status": "returned"
+      }
+    },
+    "timed-control-3": {
+      "mode": "timed",
+      "case": "control",
+      "cycle": 3,
+      "seconds": 1.3099971000010555,
+      "early_return": true,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        }
+      },
+      "timeline": {
+        "driver_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "expected_normalized_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "jobs": 4,
+        "load_ns": 88113600,
+        "phases": {
+          "main": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 542440700,
+            "wall_ns": 1165452800
+          },
+          "main/inputs": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 623012100,
+            "wall_ns": 623012100
+          }
+        },
+        "status": "returned"
+      }
+    },
+    "direct-control-4": {
+      "mode": "direct",
+      "case": "control",
+      "cycle": 4,
+      "seconds": 1.2666346999994857,
+      "early_return": true,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 0,
+          "removed": 0,
+          "executables": 0,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 0,
+          "by_target": {},
+          "products": []
+        }
+      }
+    },
+    "direct-private-1": {
+      "mode": "direct",
+      "case": "private",
+      "cycle": 1,
+      "seconds": 525.5191778000008,
+      "early_return": false,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": "WINDOWS_LOOM_REBUILD_4163_private_1",
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentRecognitionService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService",
+        "bundles",
+        "loom-app-host"
+      ],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 6,
+          "removed": 0,
+          "executables": 2,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "Telegram.exe",
+            "loom-screens.exe"
+          ]
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 13,
+          "removed": 0,
+          "executables": 9,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "DocumentFastService.exe",
+            "DocumentRecognitionService.exe",
+            "DocumentService.exe",
+            "LoomAssetService.exe",
+            "LoomCompileService.exe",
+            "loom-app-host.exe",
+            "AppDataPlugin.exe",
+            "LoomPlans.exe",
+            "LoomRustLibrary.exe"
+          ]
+        }
+      }
+    },
+    "direct-undo-1": {
+      "mode": "direct",
+      "case": "undo",
+      "cycle": 1,
+      "seconds": 521.6343942000003,
+      "early_return": false,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentRecognitionService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService",
+        "bundles",
+        "loom-app-host"
+      ],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 6,
+          "removed": 0,
+          "executables": 2,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "Telegram.exe",
+            "loom-screens.exe"
+          ]
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 10,
+          "removed": 0,
+          "executables": 6,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "DocumentFastService.exe",
+            "DocumentRecognitionService.exe",
+            "DocumentService.exe",
+            "LoomAssetService.exe",
+            "LoomCompileService.exe",
+            "loom-app-host.exe"
+          ]
+        }
+      }
+    },
+    "timed-private-2": {
+      "mode": "timed",
+      "case": "private",
+      "cycle": 2,
+      "seconds": 526.4127888999992,
+      "early_return": false,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": "WINDOWS_LOOM_REBUILD_4163_private_2",
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentRecognitionService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService",
+        "bundles",
+        "loom-app-host"
+      ],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 6,
+          "removed": 0,
+          "executables": 2,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "Telegram.exe",
+            "loom-screens.exe"
+          ]
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 10,
+          "removed": 0,
+          "executables": 6,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "DocumentFastService.exe",
+            "DocumentRecognitionService.exe",
+            "DocumentService.exe",
+            "LoomAssetService.exe",
+            "LoomCompileService.exe",
+            "loom-app-host.exe"
+          ]
+        }
+      },
+      "timeline": {
+        "driver_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "expected_normalized_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "jobs": 4,
+        "load_ns": 118118100,
+        "phases": {
+          "main": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1385160200,
+            "wall_ns": 526230349600
+          },
+          "main/app_information": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 7382400,
+            "wall_ns": 7382400
+          },
+          "main/build_app": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 65400,
+            "wall_ns": 155735051200
+          },
+          "main/build_app/run.swift_build": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 155734985800,
+            "wall_ns": 155734985800
+          },
+          "main/build_helpers": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 146084300,
+            "wall_ns": 362209799100
+          },
+          "main/build_helpers/build_ffmpeg": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 45000,
+            "wall_ns": 366588200
+          },
+          "main/build_helpers/build_ffmpeg/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 366543200,
+            "wall_ns": 366543200
+          },
+          "main/build_helpers/build_helper": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 322600500,
+            "wall_ns": 345514407700
+          },
+          "main/build_helpers/build_helper/products": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 296700,
+            "wall_ns": 5635793700
+          },
+          "main/build_helpers/build_helper/products/run.swift_build": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 5635497000,
+            "wall_ns": 5635497000
+          },
+          "main/build_helpers/build_helper/run.swift_build": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 339556013500,
+            "wall_ns": 339556013500
+          },
+          "main/build_helpers/fingerprints": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 14054223600,
+            "wall_ns": 14131572100
+          },
+          "main/build_helpers/fingerprints/run.swift_version": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 77348500,
+            "wall_ns": 77348500
+          },
+          "main/build_helpers/place_helpers": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1710518200,
+            "wall_ns": 1809352400
+          },
+          "main/build_helpers/place_helpers/copy_swift_runtime": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 98834200,
+            "wall_ns": 98834200
+          },
+          "main/build_helpers/rust_library": {
+            "calls": 3,
+            "failed": 0,
+            "self_ns": 241794400,
+            "wall_ns": 241794400
+          },
+          "main/call_engine": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 272000,
+            "wall_ns": 626278300
+          },
+          "main/call_engine/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 626006300,
+            "wall_ns": 626006300
+          },
+          "main/copy_data": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 209700300,
+            "wall_ns": 209700300
+          },
+          "main/copy_plane": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1959000,
+            "wall_ns": 1959000
+          },
+          "main/engine_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 50300,
+            "wall_ns": 605441100
+          },
+          "main/engine_library/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 605390800,
+            "wall_ns": 605390800
+          },
+          "main/inputs": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 713928700,
+            "wall_ns": 713928700
+          },
+          "main/place_resources": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 359047100,
+            "wall_ns": 359449400
+          },
+          "main/place_resources/call_engine": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 402300,
+            "wall_ns": 402300
+          },
+          "main/products": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 84200,
+            "wall_ns": 1307153300
+          },
+          "main/products/run.swift_build": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1307069100,
+            "wall_ns": 1307069100
+          },
+          "main/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 427000300,
+            "wall_ns": 427000300
+          },
+          "main/rust_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 136758900,
+            "wall_ns": 136758900
+          },
+          "main/speech_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 27100,
+            "wall_ns": 87172500
+          },
+          "main/speech_library/rust_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 87145400,
+            "wall_ns": 87145400
+          },
+          "main/window_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1084300,
+            "wall_ns": 2371087300
+          },
+          "main/window_library/run.other": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 2370003000,
+            "wall_ns": 2370003000
+          },
+          "main/windows_resource": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 47027600,
+            "wall_ns": 47027600
+          }
+        },
+        "status": "returned"
+      }
+    },
+    "timed-undo-2": {
+      "mode": "timed",
+      "case": "undo",
+      "cycle": 2,
+      "seconds": 531.0465448000014,
+      "early_return": false,
+      "executable": "packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/Telegram.exe",
+      "probe": null,
+      "changed_stamps": [
+        "DocumentFastService",
+        "DocumentRecognitionService",
+        "DocumentService",
+        "LoomAssetService",
+        "LoomCompileService",
+        "bundles",
+        "loom-app-host"
+      ],
+      "outputs": {
+        "app": {
+          "observed": 16806,
+          "changed": 6,
+          "removed": 0,
+          "executables": 2,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "Telegram.exe",
+            "loom-screens.exe"
+          ]
+        },
+        "helpers": {
+          "observed": 5459,
+          "changed": 10,
+          "removed": 0,
+          "executables": 6,
+          "libraries": 0,
+          "modules": 0,
+          "objects": 4,
+          "by_target": {
+            "LoomCore": 2
+          },
+          "products": [
+            "DocumentFastService.exe",
+            "DocumentRecognitionService.exe",
+            "DocumentService.exe",
+            "LoomAssetService.exe",
+            "LoomCompileService.exe",
+            "loom-app-host.exe"
+          ]
+        }
+      },
+      "timeline": {
+        "driver_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "expected_normalized_sha256": "e70ab376339dd8ad95a23a45fb0dfb3f160aacecb72cc688e00b981eff72b225",
+        "jobs": 4,
+        "load_ns": 107804400,
+        "phases": {
+          "main": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1337833400,
+            "wall_ns": 530881238000
+          },
+          "main/app_information": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 76053400,
+            "wall_ns": 76053400
+          },
+          "main/build_app": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 64800,
+            "wall_ns": 159485575900
+          },
+          "main/build_app/run.swift_build": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 159485511100,
+            "wall_ns": 159485511100
+          },
+          "main/build_helpers": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 144674600,
+            "wall_ns": 363487258500
+          },
+          "main/build_helpers/build_ffmpeg": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 60500,
+            "wall_ns": 426458500
+          },
+          "main/build_helpers/build_ffmpeg/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 426398000,
+            "wall_ns": 426398000
+          },
+          "main/build_helpers/build_helper": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 479137200,
+            "wall_ns": 345866926200
+          },
+          "main/build_helpers/build_helper/products": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 282800,
+            "wall_ns": 5218676800
+          },
+          "main/build_helpers/build_helper/products/run.swift_build": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 5218394000,
+            "wall_ns": 5218394000
+          },
+          "main/build_helpers/build_helper/run.swift_build": {
+            "calls": 6,
+            "failed": 0,
+            "self_ns": 340169112200,
+            "wall_ns": 340169112200
+          },
+          "main/build_helpers/fingerprints": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 14818864400,
+            "wall_ns": 14905548200
+          },
+          "main/build_helpers/fingerprints/run.swift_version": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 86683800,
+            "wall_ns": 86683800
+          },
+          "main/build_helpers/place_helpers": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1816885400,
+            "wall_ns": 1911128200
+          },
+          "main/build_helpers/place_helpers/copy_swift_runtime": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 94242800,
+            "wall_ns": 94242800
+          },
+          "main/build_helpers/rust_library": {
+            "calls": 3,
+            "failed": 0,
+            "self_ns": 232522800,
+            "wall_ns": 232522800
+          },
+          "main/call_engine": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 235400,
+            "wall_ns": 603210200
+          },
+          "main/call_engine/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 602974800,
+            "wall_ns": 602974800
+          },
+          "main/copy_data": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 172165100,
+            "wall_ns": 172165100
+          },
+          "main/copy_plane": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 1683500,
+            "wall_ns": 1683500
+          },
+          "main/engine_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 48600,
+            "wall_ns": 507850000
+          },
+          "main/engine_library/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 507801400,
+            "wall_ns": 507801400
+          },
+          "main/inputs": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 805533700,
+            "wall_ns": 805533700
+          },
+          "main/place_resources": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 357956500,
+            "wall_ns": 358347400
+          },
+          "main/place_resources/call_engine": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 390900,
+            "wall_ns": 390900
+          },
+          "main/products": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 89700,
+            "wall_ns": 759504600
+          },
+          "main/products/run.swift_build": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 759414900,
+            "wall_ns": 759414900
+          },
+          "main/run.other": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 531336800,
+            "wall_ns": 531336800
+          },
+          "main/rust_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 118452800,
+            "wall_ns": 118452800
+          },
+          "main/speech_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 20300,
+            "wall_ns": 89334800
+          },
+          "main/speech_library/rust_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 89314500,
+            "wall_ns": 89314500
+          },
+          "main/window_library": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 896200,
+            "wall_ns": 2509856500
+          },
+          "main/window_library/run.other": {
+            "calls": 2,
+            "failed": 0,
+            "self_ns": 2508960300,
+            "wall_ns": 2508960300
+          },
+          "main/windows_resource": {
+            "calls": 1,
+            "failed": 0,
+            "self_ns": 37241400,
+            "wall_ns": 37241400
+          }
+        },
+        "status": "returned"
+      }
+    }
+  },
+  "log_copies": {
+    "direct-warm-0": 2,
+    "direct-control-1": 2,
+    "timed-control-2": 2,
+    "timed-control-3": 2,
+    "direct-control-4": 2,
+    "direct-private-1": 2,
+    "direct-undo-1": 2,
+    "timed-private-2": 2,
+    "timed-undo-2": 2
+  },
+  "complete": {
+    "complete": true,
+    "restored": true,
+    "stamps_restored": true,
+    "observations": 9,
+    "control_path": "early-return",
+    "note": "One private edit per mode; no speedup or stable rebuild-overhead estimate"
+  }
+}
