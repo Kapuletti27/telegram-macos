@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from measure_cgroup import cgroup_path, counter_delta, record
+from measure_cgroup import cgroup_path, check_outputs, counter_delta, record
 
 
 class MeasureCgroupTests(unittest.TestCase):
@@ -19,6 +19,7 @@ class MeasureCgroupTests(unittest.TestCase):
             "cgroup.controllers": "cpu memory",
             "cgroup.procs": "42\n", "memory.max": "8589934592",
             "memory.swap.max": "0", "cpu.max": "max 100000",
+            "memory.high": "max", "memory.oom.group": "0",
             "memory.current": "100", "memory.peak": "200",
             "memory.swap.current": "0", "memory.events": "oom 0\noom_kill 0\n",
             "memory.swap.events": "fail 0\n",
@@ -31,7 +32,7 @@ class MeasureCgroupTests(unittest.TestCase):
         for name, value in values.items():
             (self.scope / name).write_text(value)
 
-    def measure(self, changes=None, status=0):
+    def measure(self, changes=None, status=0, evidence=None):
         def runner(command, **opts):
             self.assertEqual(command, ["build", "--jobs", "2"])
             self.assertFalse(opts["check"])
@@ -39,7 +40,38 @@ class MeasureCgroupTests(unittest.TestCase):
             return SimpleNamespace(returncode=status)
         clock = iter([1.0, 4.5])
         return record(self.scope, 8589934592, ["build", "--jobs", "2"],
-                      io.StringIO(), pid=42, runner=runner, clock=lambda: next(clock))
+                      io.StringIO(), pid=42, runner=runner, clock=lambda: next(clock),
+                      evidence=evidence)
+
+    def test_logs_outside_checkout(self):
+        outside = self.scope.parent / "results"
+        check_outputs([outside], self.scope)
+        link = self.scope.parent / "alias"
+        link.symlink_to(self.scope)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            check_outputs([outside, link / "build.log"], self.scope)
+
+    def test_oom_counters_required_before_launch(self):
+        self.write({"memory.events": "oom 0"})
+        evidence = {}
+        with self.assertRaisesRegex(ValueError, "missing OOM"):
+            self.measure(evidence=evidence)
+        self.assertNotIn("status", evidence)
+
+    def test_lost_oom_counter_keeps_failed_trial(self):
+        evidence = {}
+        with self.assertRaisesRegex(ValueError, "missing OOM"):
+            self.measure({"memory.events": "oom_kill 1"}, -9, evidence)
+        self.assertEqual(evidence["status"], -9)
+        self.assertEqual(evidence["wall_seconds"], 3.5)
+        self.assertEqual(evidence["after"]["events"]["oom_kill"], 1)
+
+    def test_throttle_or_group_kill_policy_changed(self):
+        for key, value in [("memory.high", "2048"), ("memory.oom.group", "1")]:
+            with self.subTest(key=key):
+                self.write(self.files)
+                with self.assertRaisesRegex(ValueError, "limits changed"):
+                    self.measure({key: value})
 
     def test_cgroup_path_namespace_root(self):
         member = Path(self.tmp.name) / "membership"

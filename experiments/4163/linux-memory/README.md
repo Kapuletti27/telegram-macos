@@ -30,18 +30,37 @@ after an appropriate isolated scope has been provisioned and exec'd into:
 
 ```sh
 python3 experiments/4163/linux-memory/measure_cgroup.py \
-  --memory-max-bytes 8589934592 --log one-build.log --result one-build.json -- \
+  --memory-max-bytes 8589934592 --log "$RUNNER_TEMP/one-build.log" --result "$RUNNER_TEMP/one-build.json" -- \
   python3 packages/TelegramHost/build.py --engine /path/to/prepared-engine --jobs 2
 ```
 
-Use distinct log/result names; existing files will not be overwritten. Only
-synthetic cgroup fixtures and one real child process against synthetic
-counters have been tested so far. See `TESTS.txt`. The present Linux
-environment does not expose its cgroup mount, and the measurement fails
-before launching the command (exit 2). No native cgroup behavior, full
-TelegramHost build, UI/sample, improvement or job heuristic is claimed.
+Keep logs/results outside the client, engine and any scanned source or output
+tree. Even untracked logs alter the TelegramHost fingerprint, as do most
+environment variables. The wrapper rejects paths inside its own Git checkout.
+Use distinct names and a stable build environment across transient services.
 
-## Planned qualification (not run)
+`TESTS.txt` records the initial 17 tests at b1bc0bb6. The expanded suite
+checks the output path, memory controls, missing OOM counters, retention of
+failed measurements and qualification checks. In the local sandbox the
+cgroup mount is unavailable, so native trials require the hosted worker.
+
+## Worker qualification
+
+On a standard hosted Linux runner in the public fork, run both commands.
+
+```sh
+python3 -B -m unittest discover -s experiments/4163/linux-memory -v
+python3 -B experiments/4163/linux-memory/qualify.py "$RUNNER_TEMP/tg4163"
+```
+
+The latter creates two transient system services with the runner UID, an
+8 GiB cap and zero swap. Each touches 64 MiB and exits with a known status
+(0 or 7). Check both raw reports in Actions. A missing or invalid result is
+a failed trial. Never pool such trials with successful builds. A successful
+qualification only checks the measurement path. Repeat the checks on the
+worker used for actual builds.
+
+## Build plan
 
 On one standard free Linux hosted runner, first prove that dedicated scopes
 are visible and collect a small native memory/exit-status smoke test; if the

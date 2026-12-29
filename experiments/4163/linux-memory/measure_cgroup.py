@@ -51,7 +51,20 @@ def pressure(path):
 
 def limits(scope):
     return {name: (scope / name).read_text().strip()
-            for name in ("memory.max", "memory.swap.max", "cpu.max")}
+            for name in ("memory.max", "memory.swap.max", "cpu.max",
+                         "memory.high", "memory.oom.group")}
+
+
+def check_events(sample):
+    events = sample["events"]
+    if not events or not {"oom", "oom_kill"} <= events.keys():
+        raise ValueError("memory.events unavailable or missing OOM counters")
+
+
+def check_outputs(paths, checkout):
+    # TelegramHost's unchanged.py fingerprints even untracked files.
+    if any(path.resolve().is_relative_to(checkout.resolve()) for path in paths):
+        raise ValueError("store logs and results outside the source checkout")
 
 
 def require_dedicated(scope, pid, expected):
@@ -98,20 +111,22 @@ def counter_delta(before, after):
 
 
 def record(scope, expected, command, log, pid=None, runner=subprocess.run,
-           clock=time.monotonic):
+           clock=time.monotonic, evidence=None):
+    evidence = {} if evidence is None else evidence
     pid = os.getpid() if pid is None else pid
     require_dedicated(scope, pid, expected)
     limit_before = limits(scope)
     affinity = sorted(os.sched_getaffinity(0))
     before = snapshot(scope)
-    if before["events"] is None:
-        raise ValueError("memory.events unavailable")
+    evidence.update(scope=str(scope), limits=limit_before, affinity=affinity, before=before)
+    check_events(before)
     start = clock()
     status = runner(command, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
     elapsed = clock() - start
+    evidence.update(status=status, wall_seconds=elapsed)
     after = snapshot(scope)
-    if after["events"] is None:
-        raise ValueError("memory.events unavailable after measurement")
+    evidence.update(after=after)
+    check_events(after)
     require_dedicated(scope, pid, expected)
     if limit_before != limits(scope):
         raise ValueError("scope limits changed during measurement")
@@ -127,10 +142,8 @@ def record(scope, expected, command, log, pid=None, runner=subprocess.run,
     delta = {key: counter_delta(before[key], after[key]) for key in
              ("events", "swap_events", "pressure_us", "stat")}
     return {
-        "schema": 1, "command": command, "limits": limit_before,
-        "affinity": affinity, "kernel": platform.release(),
-        "wall_seconds": elapsed, "status": status,
-        "before": before, "after": after, "delta": delta,
+        "schema": 1, "command": command, "kernel": platform.release(),
+        **evidence, "delta": delta,
         "new_memory_peak_observed": peak_observed,
         "scope_peak_bytes": after["peak"] if peak_observed else None,
     }
@@ -148,12 +161,21 @@ def main():
         parser.error("positive memory limit and explicit command required")
     if platform.system() != "Linux":
         parser.error("Linux only")
+    try:
+        for parent in Path(__file__).resolve().parents:
+            if (parent / ".git").exists():
+                check_outputs([args.log, args.result], parent)
+                break
+    except ValueError as exc:
+        parser.error(str(exc))
+    evidence = {}
     with args.result.open("x") as result, args.log.open("x") as log:
         try:
-            data = record(cgroup_path(), args.memory_max_bytes, command, log)
+            data = record(cgroup_path(), args.memory_max_bytes, command, log,
+                          evidence=evidence)
         except (OSError, ValueError) as exc:
-            # Fail closed, don't let a malformed scope produce a valid result.
-            json.dump({"schema": 1, "valid": False, "error": str(exc)}, result)
+            json.dump({"schema": 1, "valid": False, "command": command,
+                       "error": str(exc), **evidence}, result)
             result.write("\n")
             return 2
         json.dump({"valid": True, **data}, result, indent=2)
