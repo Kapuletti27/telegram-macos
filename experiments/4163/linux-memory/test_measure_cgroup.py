@@ -1,4 +1,7 @@
+import ctypes
 import io
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -6,7 +9,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from measure_cgroup import cgroup_path, check_outputs, counter_delta, record
+from measure_cgroup import (adopt_trial_children, bounded_run, cgroup_path, check_outputs,
+                            counter_delta, reap_detached, record)
 
 
 class MeasureCgroupTests(unittest.TestCase):
@@ -184,7 +188,7 @@ class MeasureCgroupTests(unittest.TestCase):
         self.assertEqual(r["status"], 124)
 
     def test_leftover_process_rejected_after_deadline(self):
-        def leftover(command, log, seconds, evidence):
+        def leftover(command, log, seconds, evidence, scope):
             evidence["timed_out"] = True
             self.write({"cgroup.procs": "42 99"})
             return -9
@@ -192,6 +196,68 @@ class MeasureCgroupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "only the measurement wrapper"):
                 record(self.scope, 8589934592, ["build"], io.StringIO(),
                        pid=42, timeout_seconds=1)
+
+    def test_detached_grandchild_reaped_after_expiry(self):
+        # Real new sessions and pidfds, fixture cgroup membership.
+        cmd = [sys.executable, "-c", """
+import subprocess, sys, time
+p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],
+                     start_new_session=True)
+with open(sys.argv[1], "w") as f:
+    print(p.pid, file=f)
+time.sleep(10)
+""", str(self.scope / "cgroup.procs")]
+        evidence = {}
+        with tempfile.TemporaryFile() as log:
+            status = bounded_run(cmd, log, 1, evidence, self.scope)
+        self.assertEqual(status, -9)
+        self.assertTrue(evidence["timed_out"])
+        self.assertEqual(evidence["reaped_descendants"], 1)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(int((self.scope / "cgroup.procs").read_text()), os.WNOHANG)
+
+    def test_nested_sessions_and_restore_subreaper(self):
+        def current_flag():
+            flag = ctypes.c_int()
+            self.assertEqual(ctypes.CDLL(None).prctl(37, ctypes.byref(flag), 0, 0, 0), 0)
+            return flag.value
+
+        previous = current_flag()
+        leaf = "import time; time.sleep(10)"
+        middle = f"""
+import subprocess, sys, time, os
+p = subprocess.Popen([sys.executable, "-c", {leaf!r}], start_new_session=True)
+with open(sys.argv[1], "w") as f:
+    print(p.pid, os.getpid(), file=f)
+time.sleep(10)
+"""
+        top = f"""
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c", {middle!r}, sys.argv[1]], start_new_session=True)
+time.sleep(10)
+"""
+        cmd = [sys.executable, "-c", top, str(self.scope / "cgroup.procs")]
+        evidence = {}
+        with tempfile.TemporaryFile() as log:
+            self.assertEqual(bounded_run(cmd, log, 1, evidence, self.scope), -9)
+        self.assertEqual(evidence["reaped_descendants"], 2)
+        self.assertEqual(current_flag(), previous)
+
+    def test_unrelated_member_not_signalled(self):
+        self.write({"cgroup.procs": f"{os.getpid()} {os.getppid()}"})
+        with patch("measure_cgroup.signal.pidfd_send_signal") as send:
+            self.assertEqual(reap_detached(self.scope), 0)
+            send.assert_not_called()
+
+    def test_preexisting_child_prevents_adoption(self):
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"]) as p:
+            try:
+                with self.assertRaisesRegex(ValueError, "already has children"):
+                    with adopt_trial_children():
+                        self.fail("unexpected adoption")
+                self.assertIsNone(p.poll())
+            finally:
+                p.terminate()
 
 
 if __name__ == "__main__":

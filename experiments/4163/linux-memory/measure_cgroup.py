@@ -5,10 +5,13 @@ Does not create/configure cgroups, change jobs, edit source, or start a build
 unless an explicit command is supplied. A fresh scope per trial is required.
 """
 import argparse
+from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
 import platform
+import select
 import signal
 import subprocess
 import time
@@ -73,7 +76,7 @@ def require_dedicated(scope, pid, expected):
         raise ValueError("scope has different memory.max than the trial expects")
     # An exclusive leaf prevents attribution to a shell, service, or other job.
     if set((scope / "cgroup.procs").read_text().split()) != {str(pid)}:
-        raise ValueError("scope needs only the measurement wrapper before launching")
+        raise ValueError("scope needs only the measurement wrapper at the trial boundary")
     if any(p.is_dir() for p in scope.iterdir()):
         raise ValueError("scope must be a leaf cgroup before launching")
 
@@ -111,26 +114,82 @@ def counter_delta(before, after):
     return result
 
 
-def bounded_run(command, log, seconds, evidence):
+@contextmanager
+def adopt_trial_children():
+    """This single-threaded measurement process must start without children."""
+    try:
+        os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        pass
+    else:
+        raise ValueError("measurement wrapper already has children")
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    # Linux PR_GET_CHILD_SUBREAPER and PR_SET_CHILD_SUBREAPER.
+    previous = ctypes.c_int()
+    if prctl(37, ctypes.byref(previous), 0, 0, 0) or prctl(36, 1, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "cannot adopt trial descendants")
+    try:
+        yield
+    finally:
+        if prctl(36, previous.value, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), "cannot restore subreaper flag")
+
+
+def reap_detached(scope):
+    """Reap only adopted children in the trial leaf, including new sessions."""
+    total = 0
+    end = time.monotonic() + 15
+    # Reaping one generation can transfer its children to the wrapper.
+    # Stop on no progress. The independent final leaf check is mandatory.
+    for _ in range(32):
+        start = total
+        members = set(map(int, (scope / "cgroup.procs").read_text().split()))
+        for pid in members - {os.getpid()}:
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            try:
+                # waitid rejects nonchildren. The descriptor pins the same
+                # task for the ownership check, signal and final wait.
+                try:
+                    exited = os.waitid(os.P_PIDFD, fd, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                except ChildProcessError:
+                    continue
+                if exited is None:
+                    try:
+                        signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    if not select.select([fd], [], [], max(0, end - time.monotonic()))[0]:
+                        raise ValueError("trial descendant did not exit")
+                os.waitid(os.P_PIDFD, fd, os.WEXITED)
+                total += 1
+            finally:
+                os.close(fd)
+        if total == start:
+            break
+    return total
+
+
+def bounded_run(command, log, seconds, evidence, scope):
     """Keep the measuring parent alive to read final counters on expiry."""
     if seconds <= 0:
         raise ValueError("positive deadline required")
     evidence.update(timeout_seconds=seconds, timed_out=False)
-    with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
-                          start_new_session=True) as child:
+    with adopt_trial_children(), subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as child:
         try:
             return child.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
-            # Only this trial's new process group. A child that started its
-            # own session must still pass the exclusive-leaf check below.
+            # Stop the original group first, then collect any detached workers.
             evidence["timed_out"] = True
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             status = child.wait()
-            # Allow killed descendants to leave cgroup.procs before checking.
-            time.sleep(1)
+            evidence["reaped_descendants"] = reap_detached(scope)
             return status
 
 
@@ -148,7 +207,7 @@ def record(scope, expected, command, log, pid=None, runner=subprocess.run,
     if timeout_seconds is None:
         status = runner(command, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
     else:
-        status = bounded_run(command, log, timeout_seconds, evidence)
+        status = bounded_run(command, log, timeout_seconds, evidence, scope)
     elapsed = clock() - start
     evidence.update(status=status, wall_seconds=elapsed)
     after = snapshot(scope)
