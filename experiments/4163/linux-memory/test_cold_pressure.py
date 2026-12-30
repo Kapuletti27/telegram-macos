@@ -205,3 +205,32 @@ class ColdTrials(unittest.TestCase):
 
     def test_pair_fits_workflow_budget(self):
         self.assertLessEqual(2 * (c.COLD_SECONDS + c.CONTROL_SECONDS), 200 * 60)
+
+
+class CleanupQualificationTests(unittest.TestCase):
+    def test_qualification_requires_both_workers_and_empty_leaf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for count, remaining, valid in ((2, 0, True), (1, 0, False), (2, 1, False)):
+                with self.subTest(count=count, remaining=remaining):
+                    (folder / "cleanup-check.json").write_text(json.dumps(
+                        dict(reaped_descendants=count, remaining_members=remaining)))
+                    with patch.object(c, "measure", return_value=(
+                            dict(timed_out=True, oom=False), "ready\n")) as run, patch.object(c, "emit"):
+                        if valid:
+                            c.qualify_cleanup(folder, folder)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "did not drain"):
+                                c.qualify_cleanup(folder, folder)
+                        self.assertEqual(run.call_args.args[2], "cleanup-check")
+                        compile(run.call_args.args[3][-1], "<driver>", "exec")
+
+    def test_qualification_requires_worker_readiness_and_expiry_without_oom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "cleanup-check.json").write_text(json.dumps(
+                dict(reaped_descendants=2, remaining_members=0)))
+            for expired, oom, log in ((False, False, "ready"), (True, True, "ready"), (True, False, "")):
+                with patch.object(c, "measure", return_value=(dict(timed_out=expired, oom=oom), log)):
+                    with self.assertRaisesRegex(ValueError, "not exercised"):
+                        c.qualify_cleanup(folder, folder)

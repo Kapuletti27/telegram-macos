@@ -243,6 +243,49 @@ time.sleep(10)
         self.assertEqual(evidence["reaped_descendants"], 2)
         self.assertEqual(current_flag(), previous)
 
+    def test_exited_adoptee_missing_from_live_membership(self):
+        # Linux cgroup.procs omits zombies. A detached child can already
+        # have exited when its parent is reaped.
+        cmd = [sys.executable, "-c", """
+import os, subprocess, sys, time
+p = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
+print(p.pid, flush=True)
+time.sleep(10)
+"""]
+        self.write({"cgroup.procs": str(os.getpid())})
+        evidence = {}
+        with tempfile.TemporaryFile(mode="w+") as log:
+            status = bounded_run(cmd, log, 1, evidence, self.scope)
+            log.seek(0)
+            pid = int(log.read())
+        self.assertEqual(status, -9)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+        self.assertEqual(evidence["reaped_descendants"], 1)
+
+    def test_same_group_parent_with_detached_compiler(self):
+        leaf = "import time; time.sleep(10)"
+        middle = f"""
+import os, subprocess, sys, time
+p = subprocess.Popen([sys.executable, "-c", {leaf!r}], start_new_session=True)
+with open(sys.argv[1], "w") as f:
+    print(os.getpid(), p.pid, file=f)
+time.sleep(10)
+"""
+        top = f"""
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c", {middle!r}, sys.argv[1]])
+time.sleep(10)
+"""
+        cmd = [sys.executable, "-c", top, str(self.scope / "cgroup.procs")]
+        evidence = {}
+        with tempfile.TemporaryFile() as log:
+            self.assertEqual(bounded_run(cmd, log, 1, evidence, self.scope), -9)
+        self.assertEqual(evidence["reaped_descendants"], 2)
+        with self.assertRaises(ChildProcessError):
+            os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
     def test_unrelated_member_not_signalled(self):
         self.write({"cgroup.procs": f"{os.getpid()} {os.getppid()}"})
         with patch("measure_cgroup.signal.pidfd_send_signal") as send:

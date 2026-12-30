@@ -113,6 +113,8 @@ def measure(root, folder, label, cmd, env):
     unit = f"tg4163-cold-{os.getpid()}-{label}.service"
     log, result = folder / (label + ".log"), folder / (label + ".json")
     deadline = COLD_SECONDS if label.endswith("-cold") else CONTROL_SECONDS
+    if label == "cleanup-check":
+        deadline = 5
     service = ["sudo", "-n", "systemd-run", "--wait", "--pipe", "--collect", "--quiet",
                "--service-type=exec", "--unit", unit, "--working-directory", str(root),
                "--uid", str(os.getuid()), "--gid", str(os.getgid()), "-p", "CPUWeight=100",
@@ -134,6 +136,29 @@ def measure(root, folder, label, cmd, env):
     except Exception:
         tail(log)
         raise
+
+
+def qualify_cleanup(root, folder):
+    """Exercise expiry and mixed sessions before spending time on Swift."""
+    worker = "import time; data = bytearray(16 * 1024**2); print('ready', flush=True); time.sleep(60)"
+    parent = f"""
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-B", "-c", {worker!r}], start_new_session=True)
+time.sleep(60)
+"""
+    driver = f"""
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-B", "-c", {parent!r}])
+time.sleep(60)
+"""
+    report, log = measure(root, folder, "cleanup-check", [PYTHON, "-B", "-c", driver],
+                          environment())
+    raw = json.loads((folder / "cleanup-check.json").read_text())
+    checked(report["timed_out"] and not report["oom"] and log.strip() == "ready",
+            "mixed-session deadline not exercised")
+    checked(raw["reaped_descendants"] == 2 and raw["remaining_members"] == 0,
+            "mixed-session trial did not drain")
+    emit("cold_cleanup_qualified", reaped=raw["reaped_descendants"], **report)
 
 
 def compare(root, folder, scratch, helpers, cmd, env, jobs, run=measure):

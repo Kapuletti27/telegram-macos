@@ -140,7 +140,8 @@ def reap_detached(scope):
     total = 0
     end = time.monotonic() + 15
     # Reaping one generation can transfer its children to the wrapper.
-    # Stop on no progress. The independent final leaf check is mandatory.
+    # Read membership again only after reaping a generation. The
+    # independent final leaf check is mandatory.
     for _ in range(32):
         start = total
         members = set(map(int, (scope / "cgroup.procs").read_text().split()))
@@ -167,9 +168,19 @@ def reap_detached(scope):
                 total += 1
             finally:
                 os.close(fd)
+        # cgroup.procs omits exited children. Drain their wait records,
+        # including any intermediate parent whose exit moved a worker here.
+        while True:
+            try:
+                done = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG)
+            except ChildProcessError:
+                return total
+            if done is None:
+                break
+            total += 1
         if total == start:
-            break
-    return total
+            raise ValueError("live child not accounted for in the trial leaf")
+    raise ValueError("trial descendant depth exceeded")
 
 
 def bounded_run(command, log, seconds, evidence, scope):
@@ -182,12 +193,11 @@ def bounded_run(command, log, seconds, evidence, scope):
         try:
             return child.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
-            # Stop the original group first, then collect any detached workers.
+            # Stop the driver alone. Killing its whole group concurrently
+            # can leave an intermediate parent exiting while its detached
+            # children still belong to it. Wait for adoption at each level.
             evidence["timed_out"] = True
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            child.kill()
             status = child.wait()
             evidence["reaped_descendants"] = reap_detached(scope)
             return status
@@ -213,6 +223,9 @@ def record(scope, expected, command, log, pid=None, runner=subprocess.run,
     after = snapshot(scope)
     evidence.update(after=after)
     check_events(after)
+    if evidence.get("timed_out"):
+        evidence["remaining_members"] = len(
+            set((scope / "cgroup.procs").read_text().split()) - {str(pid)})
     require_dedicated(scope, pid, expected)
     if limit_before != limits(scope):
         raise ValueError("scope limits changed during measurement")
