@@ -1,0 +1,240 @@
+name: TelegramHost Linux debug and offline sample
+on:
+  push:
+    branches: ['ci/telegramhost-sample-5176f3a8e50c']
+    paths: ['.github/workflows/telegramhost-sample.yml']
+permissions: {}
+concurrency:
+  group: telegramhost-sample-5176f3a8e50c
+  cancel-in-progress: false
+env:
+  CLIENT_REV: '5176f3a8e50c842359ca4cfe74a8e24f6873d659'
+  IOS_REV: '5f7947b46c000cf58a7e8960cf1ceb45c7fda9f6'
+  FOUNDATION_REV: '8ddfb630bbb581f71fba5960a821dbbd9215a70e'
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  linux:
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 235
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check runner and toolchain
+        env:
+          RUNNER_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          cat /etc/os-release
+          df -h .
+          free -h
+          rustup --version
+          /usr/bin/python3 - <<'PY'
+          import re, shutil, subprocess
+          for cmd, floor in [('swift',(6,2)), ('cargo',(1,96,1)), ('/usr/bin/python3',(3,10))]:
+              ver = subprocess.check_output([cmd,'--version'], text=True).strip()
+              print(ver)
+              parts = tuple(map(int, re.search(r'\d+\.\d+(?:\.\d+)?',ver).group(0).split('.')))
+              if parts < floor: raise SystemExit(f'{cmd} requires {floor}')
+          if shutil.disk_usage('.').free < 30 * 1024**3:
+              raise SystemExit('Less than 30 GiB free on this runner before checkout')
+          PY
+      - name: Install platform and display libraries on the disposable VM
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -y -qq install --no-install-recommends ca-certificates curl git python3 clang-18 llvm-18 lld-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev ffmpeg openbox xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers python3-pil
+          /usr/bin/python3 -c 'import plistlib; plistlib.dump({"x":1},open("probe.plist","wb"))'
+          verify_converter() {
+            plutil -convert binary1 -o "$1" probe.plist &&
+              /usr/bin/python3 -c 'import plistlib,sys; raw=open(sys.argv[1],"rb").read(); assert raw.startswith(b"bplist00") and plistlib.loads(raw)=={"x":1}' "$1"
+          }
+          if ! command -v plutil >/dev/null || ! verify_converter original.plist; then
+            git init -q foundation
+            git -C foundation remote add origin https://github.com/swiftlang/swift-corelibs-foundation.git
+            git -C foundation fetch -q --depth=1 origin "$FOUNDATION_REV"
+            test "$(git -C foundation rev-parse FETCH_HEAD)" = "$FOUNDATION_REV"
+            git -C foundation checkout -q FETCH_HEAD -- Sources/plutil
+            mkdir "$RUNNER_TEMP/plutil-bin"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/plutil-bin/plutil"
+            export PATH="$RUNNER_TEMP/plutil-bin:$PATH"
+            echo "$RUNNER_TEMP/plutil-bin" >> "$GITHUB_PATH"
+            verify_converter fallback.plist
+          fi
+      - name: Resolve exact client, Loom and public engine sources
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          git init -q client
+          cd client
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch --quiet --depth=1 origin "$CLIENT_REV"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$CLIENT_REV"
+          modules=(packages/Loom submodules/tgcalls submodules/tg_owt submodules/tlottie submodules/libprisma submodules/tinyasr third-party/widget-sandbox third-party/twidget tools/agent-harness)
+          git submodule update --init --depth=1 --jobs=4 -- "${modules[@]}"
+          for mod in "${modules[@]}"; do
+            test "$(git -C "$mod" rev-parse HEAD)" = "$(git rev-parse "HEAD:$mod")"
+            git ls-tree HEAD "$mod"
+          done
+          git clone --quiet --no-checkout --filter=blob:none --branch loom-macos-pin --single-branch https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout --quiet --detach "$IOS_REV"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS_REV"
+          git -C submodules/telegram-ios submodule update --init --jobs=2 -- third-party/mtproto-engine third-party/td/td
+          for mod in third-party/mtproto-engine third-party/td/td; do
+            test "$(git -C "submodules/telegram-ios/$mod" rev-parse HEAD)" = "$(git -C submodules/telegram-ios rev-parse "HEAD:$mod")"
+            git -C submodules/telegram-ios ls-tree HEAD "$mod"
+          done
+          echo "client=$CLIENT_REV ios=$IOS_REV"
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/engine"
+          git diff --exit-code --ignore-submodules=all --stat
+          df -h .
+      - name: Check TelegramHost page tooling
+        working-directory: client/packages/TelegramHost
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest -q test_pages test_pages_terminal
+      - name: Full debug build with default TelegramHost scheduling
+        working-directory: client
+        timeout-minutes: 165
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -c 'import shutil; assert shutil.disk_usage(".").free >= 20*1024**3, "Less than 20 GiB free after engine staging"'
+          python3 -B packages/TelegramHost/build.py --configuration debug --engine "$RUNNER_TEMP/engine"
+          test -x packages/TelegramHost/.build/debug/Telegram
+          git diff --exit-code --stat --ignore-submodules=all
+          test "$(git rev-parse HEAD)" = "$CLIENT_REV"
+          sha256sum packages/TelegramHost/.build/debug/Telegram
+          df -h .
+      - name: Inspect the offline sample on a private X display
+        working-directory: client
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          app="$(realpath packages/TelegramHost/.build/debug/Telegram)"
+          case "$app" in "$PWD"/packages/TelegramHost/.build/*/Telegram) ;; *) exit 1 ;; esac
+          sandbox="$(mktemp -d "$RUNNER_TEMP/offline.XXXXXXXX")"
+          mkdir -m 700 "$sandbox/run" "$sandbox/home" "$sandbox/sample" "$sandbox/survey-sample" "$sandbox/root" "$sandbox/proof"
+          runtime="$(dirname "$(realpath "$(command -v swift)")")/../lib/swift/linux"
+          test -r "$runtime/libswiftCore.so"
+          cat > "$sandbox/inspect.py" <<'PY'
+          import hashlib, json, os, re, socket, subprocess, sys, time
+          from pathlib import Path
+          from PIL import ImageGrab, ImageStat
+          def visible_frame(tree,pid=None):
+              for line in tree.splitlines():
+                  if not re.search(r'(?i)\btelegram\b',line): continue
+                  match=re.search(r'\b(\d+)x(\d+)[+-]\d+[+-]\d+\s+([+-]\d+)([+-]\d+)\s*$', line)
+                  if not match: continue
+                  w,h,x,y=map(int,match.groups())
+                  if w>=400 and h>=240 and 0<=x<=1440-w and 0<=y<=960-h:
+                      if pid is not None:
+                          xid=line.split()[0]
+                          if not re.fullmatch('0x[0-9a-fA-F]+',xid): continue
+                          meta=subprocess.check_output(['xwininfo','-id',xid],text=True,timeout=3)
+                          if 'Map State: IsViewable' not in meta: continue
+                          prop=subprocess.check_output(['xprop','-id',xid,'_NET_WM_PID'],text=True,timeout=3)
+                          owner=re.search(r'=\s*(\d+)',prop)
+                          if owner and int(owner[1])!=pid: continue
+                      return x,y,x+w,y+h
+              return None
+          def proof(image):
+              grey=image.convert('L')
+              if ImageStat.Stat(grey).stddev[0]<4 or len([n for n in grey.histogram() if n>2])<16:
+                  raise RuntimeError('Blank or low-information display')
+          def read_page(log):
+              marks=[]
+              count=0
+              for line in log.splitlines():
+                  name,_,payload=line.strip().partition(' ')
+                  if name not in ('page-ready','page-opens','page-refused','page-shown','page-closed','page-end'): continue
+                  marks.append(name)
+                  if name in ('page-opens','page-closed') and payload!='settings.notifications':
+                      raise RuntimeError('Unexpected page')
+                  if name=='page-shown':
+                      page=json.loads(payload)
+                      count=page.get('count')
+                      if type(count)!=int or count<1 or count!=len(page.get('texts',[])):
+                          raise RuntimeError('No verified page text')
+              if marks!=['page-ready','page-opens','page-shown','page-closed','page-end']:
+                  raise RuntimeError('Incomplete sample page survey: '+','.join(marks[:10]))
+              return count
+          def survey(app,work):
+              request=work/'pages.jsonl'
+              request.write_text(json.dumps({'id':'settings.notifications','state':{}})+'\n')
+              cmd=[app,'--sample',str(work/'survey-sample'),'--root',str(work/'survey-root'),
+                   '--day','--pages',str(request),'--shot',str(work/'page.png'),'--wait','1000000']
+              run=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE,timeout=100,text=True,errors='replace')
+              if run.returncode: raise RuntimeError('Sample page survey exited with '+str(run.returncode))
+              return read_page(run.stderr)
+          def main():
+              app,work,output,source,ios,loom=sys.argv[1:]
+              work=Path(work)
+              output=Path(output)
+              if os.geteuid()==0 or {name for _,name in socket.if_nameindex()}!={'lo'}:
+                  raise RuntimeError('Offline isolation not established')
+              if any(not re.fullmatch('[0-9a-f]{40}',v) for v in (source,ios,loom)):
+                  raise RuntimeError('Missing revision')
+              text_count=survey(app,work)
+              print('Verified settings.notifications in sample mode, visible texts:',text_count,flush=True)
+              proc=subprocess.Popen([app,'--sample',str(work/'sample'),'--root',str(work/'root'),'--day'],
+                                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              try:
+                  start=time.monotonic()
+                  while True:
+                      time.sleep(1)
+                      if proc.poll() is not None: raise RuntimeError('Application exited before display verification: '+str(proc.returncode))
+                      tree=subprocess.check_output(['xwininfo','-root','-tree'],text=True,errors='replace',timeout=4)
+                      bounds=visible_frame(tree,proc.pid)
+                      elapsed=time.monotonic()-start
+                      if bounds and elapsed>=20:
+                          frame=ImageGrab.grab(bbox=bounds,xdisplay=os.environ['DISPLAY'])
+                          try: proof(frame)
+                          except RuntimeError:
+                              if elapsed<60: continue
+                              raise
+                          break
+                      if elapsed>=60: raise RuntimeError('No Telegram window')
+                  if proc.poll() is not None: raise RuntimeError('Application terminated during capture')
+                  shot=output/'sample.png'
+                  frame.save(shot)
+                  def digest(path):
+                      with open(path,'rb') as src: return hashlib.file_digest(src,'sha256').hexdigest()
+                  data=dict(client=source,ios=ios,loom=loom,mode='debug --sample --day',size=frame.size,
+                            elapsed=round(elapsed,1),network='none',os='ubuntu-24.04 x86_64',
+                            binary_sha256=digest(app),png_sha256=digest(shot),
+                            page='settings.notifications',text_count=text_count,
+                            coverage='Offline sample page survey and visible window. No interaction or feature regression tests.')
+                  print(json.dumps(data))
+                  (output/'sample.json').write_text(json.dumps(data,indent=2)+'\n')
+              finally:
+                  if proc.poll() is None:
+                      proc.terminate()
+                      try: proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          if __name__=='__main__': main()
+          PY
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- /usr/bin/env -i \
+            HOME="$sandbox/home" XDG_RUNTIME_DIR="$sandbox/run" LANG=C.UTF-8 PATH=/usr/bin:/bin \
+            TG_ISOLATED_PROFILE=telegramhost-offline-sample LD_LIBRARY_PATH="$runtime" \
+            LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' /bin/bash -euc '
+              openbox >/dev/null 2>&1 &
+              exec /usr/bin/python3 -I "$1/inspect.py" "$2" "$1" "$3" "$4" "$5" "$6"
+            ' check "$sandbox" "$app" "$sandbox/proof" "$CLIENT_REV" "$IOS_REV" "$(git rev-parse HEAD:packages/Loom)"
+          test -s "$sandbox/proof/sample.png"
+          test -s "$sandbox/proof/sample.json"
