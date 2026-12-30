@@ -545,6 +545,31 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("1 of 1 packages build whole.", output)
         self.assertNotIn("- TelegramXPC:", output)
 
+    def test_base_protects_both_platforms_even_for_a_named_build(self):
+        self.record("First", engine=["Second"])
+        self.git("init", "-q")
+        self.git("add", tool.LIST)
+        self.git("commit", "-q", "-m", "shared packages")
+        self.record("First", engine=["Second"], only={"First": "linux", "Second": "windows"})
+        code, output = self.run_tool("--base", "HEAD", "First")
+        self.assertEqual(code, 1)
+        self.assertIn("First (windows)", output)
+        self.assertIn("Second (linux)", output)
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_base_allows_wider_coverage_but_not_switching_platforms(self):
+        self.record("First", only={"First": "windows"})
+        self.git("init", "-q")
+        self.git("add", tool.LIST)
+        self.git("commit", "-q", "-m", "one platform")
+        self.assertEqual(self.run_tool("--base", "HEAD")[0], 0)
+        self.record("First", "Second")
+        self.assertEqual(self.run_tool("--base", "HEAD")[0], 0)
+        self.record("First", only={"First": "linux"})
+        code, output = self.run_tool("--base", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("First (windows)", output)
+
     def test_the_list_only_grows(self):
         (self.root / tool.LIST).unlink()
         self.git("init", "-q")
@@ -554,7 +579,8 @@ class ScriptTests(unittest.TestCase):
         self.git("add", tool.LIST)
         self.git("commit", "-q", "-m", "list")
         self.record("First", "Second", "Broken")
-        self.assertEqual(tool.removed(tool.recorded("HEAD"), ["First", "Second", "Broken"]), [])
+        current = json.loads((self.root / tool.LIST).read_text(encoding="utf-8"))
+        self.assertEqual(tool.removed(tool.recorded("HEAD"), tool.coverage(current)), [])
         self.record("First")
         code, output = self.run_tool("--base", "HEAD")
         self.assertEqual(code, 1)

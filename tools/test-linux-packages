@@ -27,19 +27,31 @@ def recorded(base):
     if tree.returncode:
         raise SystemExit(f"error: cannot read the tree at {base} to check {LIST}")
     if not tree.stdout:
-        return []
+        return {}
     shown = subprocess.run([*git, "show", f"{commit}:{LIST}"], stdout=subprocess.PIPE)
     if shown.returncode:
         raise SystemExit(f"error: cannot read {LIST} at {base}")
-    return whole(json.loads(shown.stdout))
+    return coverage(json.loads(shown.stdout))
 
 
 def whole(listed):
     return [*listed["packages"], *listed.get("engine", [])]
 
 
+def coverage(listed):
+    only = listed.get("only", {})
+    return {name: {only[name]} if name in only else {"linux", "windows"} for name in whole(listed)}
+
+
 def removed(before, now):
-    return [name for name in before if name not in now and (ROOT / "packages" / name / "Package.swift").is_file()]
+    lost = []
+    for name, platforms in before.items():
+        if name not in now:
+            if (ROOT / "packages" / name / "Package.swift").is_file():
+                lost.append(name)
+        elif missing := platforms - now[name]:
+            lost.append(f"{name} ({', '.join(sorted(missing))})")
+    return lost
 
 
 def package_json(name, prefix, *operation):
@@ -159,7 +171,7 @@ def main(argv=None):
     parser.add_argument("--prefix", type=split_prefix, default=[], help="command that runs the toolchain, for example in a container")
     if PLATFORM == "linux":
         parser.add_argument("--bridge-in-prefix", action="store_true", help="build the Rust bridge in the --prefix environment too")
-    parser.add_argument("--base", metavar="REF", help="also fail when the list at this commit has a package that the list here has lost")
+    parser.add_argument("--base", metavar="REF", help="fail if a package loses Linux or Windows coverage since this commit")
     options = parser.parse_args(argv)
     bridge_prefix = []
     if PLATFORM == "linux" and options.bridge_in_prefix:
@@ -173,7 +185,7 @@ def main(argv=None):
     names = requested or [name for name in (whole(listed) if engine else listed["packages"]) if name not in foreign]
     if unknown := [name for name in names if not (ROOT / "packages" / name / "Package.swift").is_file()]:
         parser.error(f"no such package: {', '.join(unknown)}")
-    if lost := removed(recorded(options.base), whole(listed)) if options.base else []:
+    if lost := removed(recorded(options.base), coverage(listed)) if options.base else []:
         print(f"error: {LIST} lost {', '.join(lost)}\n{RULE}")
         return 1
     try:
