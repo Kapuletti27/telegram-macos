@@ -2,7 +2,6 @@ name: TelegramHost Linux debug and offline sample
 on:
   push:
     branches: ['ci/telegramhost-sample-5176f3a8e50c']
-    paths: ['.github/workflows/telegramhost-sample.yml']
 permissions: {}
 concurrency:
   group: telegramhost-sample-5176f3a8e50c
@@ -18,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '1421c2c78ce9d287c21209fb39665f0711b00c71' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
