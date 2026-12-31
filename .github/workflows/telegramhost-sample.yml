@@ -1,14 +1,14 @@
-name: TelegramHost Linux debug and offline sample
+name: TelegramHost Linux offline interaction check
 on:
   push:
-    branches: ['ci/telegramhost-sample-5176f3a8e50c']
+    branches: ['ci/telegramhost-probe-45cd692d7b9d']
 permissions: {}
 concurrency:
-  group: telegramhost-sample-5176f3a8e50c
+  group: telegramhost-probe-45cd692d7b9d
   cancel-in-progress: false
 env:
-  CLIENT_REV: '5176f3a8e50c842359ca4cfe74a8e24f6873d659'
-  IOS_REV: '5f7947b46c000cf58a7e8960cf1ceb45c7fda9f6'
+  CLIENT_REV: '45cd692d7b9db90c591af435d1911767da8fb797'
+  IOS_REV: 'f60d4c2546c93fd5fd5e303bdcbb4e7c66a5f61a'
   FOUNDATION_REV: '8ddfb630bbb581f71fba5960a821dbbd9215a70e'
   GIT_TERMINAL_PROMPT: '0'
   GIT_CONFIG_COUNT: '1'
@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '0dfe30544db4d3846eb77fad9f83a180b4b8019b' && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '04ff3c8518525d3c7da825b7ea375cd47c6972ff' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
@@ -118,7 +118,7 @@ jobs:
           df -h .
       - name: Inspect the offline sample on a private X display
         working-directory: client
-        timeout-minutes: 4
+        timeout-minutes: 9
         run: |
           set -euo pipefail
           app="$(realpath packages/TelegramHost/.build/debug/Telegram)"
@@ -178,6 +178,34 @@ jobs:
                                  stderr=subprocess.PIPE,timeout=100,text=True,errors='replace')
               if run.returncode: raise RuntimeError('Sample page survey exited with '+str(run.returncode))
               return read_page(run.stderr)
+          def probe(app,work,path):
+              area=work/('press' if path else 'discover')
+              area.mkdir(mode=0o700)
+              (area/'sample').mkdir()
+              request=area/'pages'
+              request.write_text(json.dumps(dict(id='settings.notifications',state={},click=path))+'\n',encoding='utf-8')
+              cmd=[app,'--root',str(area/'root'),'--sample',str(area/'sample'),'--pages',str(request),'--day',
+                   '--shot',str(area/'press.png'),'--press-pages']
+              p=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                               timeout=90,text=True,errors='replace')
+              p.check_returncode()
+              events=[line.partition(' ')[::2] for line in p.stderr.splitlines() if line.startswith('page-')]
+              marks=[key for key,_ in events]
+              if (marks[:2]!=['page-ready','page-opens'] or marks[-2:]!=['page-closed','page-end']
+                      or any(k not in ('page-press','page-effect','page-shown','page-action') for k in marks[2:-2])
+                      or events[1][1]!='settings.notifications' or events[-2][1]!='settings.notifications'
+                      or marks.count('page-shown')!=1):
+                  raise RuntimeError('Unexpected page sequence')
+              page=json.loads(events[marks.index('page-shown')][1])
+              if not path:
+                  controls=page.get('controls')
+                  if not isinstance(controls,list) or not controls or not all(type(c) is str and 0<len(c)<=512 for c in controls):
+                      raise RuntimeError('No controls discovered')
+                  return controls
+              if (marks.count('page-press')!=1 or marks.index('page-press')>=marks.index('page-shown')
+                      or not page.get('answer') or page['answer'] in ('no controls','unavailable','nothing')
+                      or 'page-action' in marks[marks.index('page-press'):]):
+                  raise RuntimeError('Missing response to the offline press')
           def main():
               app,work,output,source,ios,loom=sys.argv[1:]
               work=Path(work)
@@ -188,7 +216,10 @@ jobs:
                   raise RuntimeError('Missing revision')
               text_count=survey(app,work)
               print('Verified settings.notifications in sample mode, visible texts:',text_count,flush=True)
-              proc=subprocess.Popen([app,'--sample',str(work/'sample'),'--root',str(work/'root'),'--day'],
+              controls=probe(app,work,[])
+              probe(app,work,[controls[0]])
+              print('Confirmed sample press. Controls discovered:',len(controls),flush=True)
+              proc=subprocess.Popen([app,'--sample',str(work/'sample'),'--root',str(work/'root'),'--day','--open','settings.notifications'],
                                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
               try:
                   start=time.monotonic()
@@ -215,7 +246,7 @@ jobs:
                             elapsed=round(elapsed,1),network='none',os='ubuntu-24.04 x86_64',
                             binary_sha256=digest(app),png_sha256=digest(shot),
                             page='settings.notifications',text_count=text_count,
-                            coverage='Offline sample page survey and visible window. No interaction or feature regression tests.')
+                            coverage='Baseline in a fresh sample. Discovery and one press with a response, reopened screen and window capture. Not a feature regression suite.')
                   print(json.dumps(data))
                   (output/'sample.json').write_text(json.dumps(data,indent=2)+'\n')
               finally:
@@ -237,3 +268,13 @@ jobs:
             ' check "$sandbox" "$app" "$sandbox/proof" "$CLIENT_REV" "$IOS_REV" "$(git rev-parse HEAD:packages/Loom)"
           test -s "$sandbox/proof/sample.png"
           test -s "$sandbox/proof/sample.json"
+      - name: Verify package dependencies, Swift size and portability
+        working-directory: client
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          failures=0
+          for check in lint-deps lint-swift-size lint-portable; do
+            python3 -B "tools/$check" --ci || failures=1
+          done
+          exit "$failures"
