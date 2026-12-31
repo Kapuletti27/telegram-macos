@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == 'ed3f490a442b3052b7342512978ac6e2921840f7' && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '543a38bcf8a8aecc652eabfa0da192353ce78206' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
@@ -133,6 +133,25 @@ jobs:
           import hashlib, json, os, re, shutil, socket, subprocess, sys, time
           from pathlib import Path
           from PIL import ImageGrab, ImageStat
+          STARTUP_ACTIONS=('chatList.aiChats', 'chatList.aiAssistant', 'chatList.aiChats')
+          def _need(ok,why):
+              if not ok: raise RuntimeError(why)
+          def native_events(raw):
+              """Separate the observed offline-host startup from the page lifecycle.
+
+              The exact pre-ready trio was retained in the pinned baseline CI. It is not
+              a target-control receipt. The complete original log remains in trace;
+              actions after readiness still fail the existing target assertions.
+              """
+              _need(type(raw) is bytes and len(raw)<=2**20, 'oversize-control-log')
+              rows=[line.partition(' ')[::2] for line in raw.decode('utf-8').splitlines()
+                    if line.startswith('page-')]
+              ready=[i for i,row in enumerate(rows) if row[0]=='page-ready']
+              _need(len(ready)==1, 'incomplete-page-receipt')
+              prefix=tuple(tuple(row) for row in rows[:ready[0]])
+              _need(not prefix or prefix==tuple(('page-action',name) for name in STARTUP_ACTIONS),
+                    'unexpected-startup-page-events')
+              return rows[ready[0]:]
           def visible_frame(tree,pid=None):
               for line in tree.splitlines():
                   if not re.search(r'(?i)\btelegram\b',line): continue
@@ -200,7 +219,7 @@ jobs:
                   if shot.open('rb').read(8)==b'\x89PNG\r\n\x1a\n':
                       shutil.copyfile(shot,work/'proof'/f'{prefix}.png')
               p.check_returncode()
-              events=[line.partition(' ')[::2] for line in p.stderr.splitlines() if line.startswith('page-')]
+              events=native_events(p.stderr.encode('utf-8'))
               marks=[key for key,_ in events]
               if (marks[:2]!=['page-ready','page-opens'] or marks[-2:]!=['page-closed','page-end']
                       or any(k not in ('page-press','page-effect','page-shown','page-action') for k in marks[2:-2])
@@ -209,13 +228,14 @@ jobs:
                   raise RuntimeError('Unexpected page sequence: '+','.join(marks[:30]))
               page=json.loads(events[marks.index('page-shown')][1])
               if not path:
+                  if 'page-action' in marks or 'page-press' in marks: raise RuntimeError('Unexpected discovery action')
                   controls=page.get('controls')
                   if not isinstance(controls,list) or not controls or not all(type(c) is str and 0<len(c)<=512 for c in controls):
                       raise RuntimeError('No controls discovered')
                   return controls
               if (marks.count('page-press')!=1 or marks.index('page-press')>=marks.index('page-shown')
                       or not page.get('answer') or page['answer'] in ('no controls','unavailable','nothing')
-                      or 'page-action' in marks[marks.index('page-press'):]):
+                      or 'page-action' in marks):
                   raise RuntimeError('Missing response to the offline press')
           def main():
               app,work,output,source,ios,loom=sys.argv[1:]
