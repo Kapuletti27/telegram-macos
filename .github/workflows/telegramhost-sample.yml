@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '04ff3c8518525d3c7da825b7ea375cd47c6972ff' && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == 'ed3f490a442b3052b7342512978ac6e2921840f7' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
@@ -105,6 +105,7 @@ jobs:
           set -euo pipefail
           python3 -B -m unittest -q test_pages test_pages_terminal
       - name: Full debug build with default TelegramHost scheduling
+        id: build
         working-directory: client
         timeout-minutes: 165
         run: |
@@ -125,10 +126,11 @@ jobs:
           case "$app" in "$PWD"/packages/TelegramHost/.build/*/Telegram) ;; *) exit 1 ;; esac
           sandbox="$(mktemp -d "$RUNNER_TEMP/offline.XXXXXXXX")"
           mkdir -m 700 "$sandbox/run" "$sandbox/home" "$sandbox/sample" "$sandbox/survey-sample" "$sandbox/root" "$sandbox/proof"
+          echo "CLAW_SAMPLE_PROOF=$sandbox/proof" >> "$GITHUB_ENV"
           runtime="$(dirname "$(realpath "$(command -v swift)")")/../lib/swift/linux"
           test -r "$runtime/libswiftCore.so"
           cat > "$sandbox/inspect.py" <<'PY'
-          import hashlib, json, os, re, socket, subprocess, sys, time
+          import hashlib, json, os, re, shutil, socket, subprocess, sys, time
           from pathlib import Path
           from PIL import ImageGrab, ImageStat
           def visible_frame(tree,pid=None):
@@ -176,6 +178,8 @@ jobs:
                    '--day','--pages',str(request),'--shot',str(work/'page.png'),'--wait','1000000']
               run=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                                  stderr=subprocess.PIPE,timeout=100,text=True,errors='replace')
+              (work/'proof/survey.stderr').write_text(run.stderr,encoding='utf-8')
+              shutil.copyfile(request,work/'proof/survey.request.json')
               if run.returncode: raise RuntimeError('Sample page survey exited with '+str(run.returncode))
               return read_page(run.stderr)
           def probe(app,work,path):
@@ -188,6 +192,13 @@ jobs:
                    '--shot',str(area/'press.png'),'--press-pages']
               p=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
                                timeout=90,text=True,errors='replace')
+              prefix='press' if path else 'discover'
+              (work/'proof'/f'{prefix}.stderr').write_text(p.stderr,encoding='utf-8')
+              shutil.copyfile(request,work/'proof'/f'{prefix}.request.json')
+              shot=area/'press.png'
+              if shot.is_file() and not shot.is_symlink() and shot.stat().st_size<=16*1024**2:
+                  if shot.open('rb').read(8)==b'\x89PNG\r\n\x1a\n':
+                      shutil.copyfile(shot,work/'proof'/f'{prefix}.png')
               p.check_returncode()
               events=[line.partition(' ')[::2] for line in p.stderr.splitlines() if line.startswith('page-')]
               marks=[key for key,_ in events]
@@ -195,7 +206,7 @@ jobs:
                       or any(k not in ('page-press','page-effect','page-shown','page-action') for k in marks[2:-2])
                       or events[1][1]!='settings.notifications' or events[-2][1]!='settings.notifications'
                       or marks.count('page-shown')!=1):
-                  raise RuntimeError('Unexpected page sequence')
+                  raise RuntimeError('Unexpected page sequence: '+','.join(marks[:30]))
               page=json.loads(events[marks.index('page-shown')][1])
               if not path:
                   controls=page.get('controls')
@@ -269,6 +280,7 @@ jobs:
           test -s "$sandbox/proof/sample.png"
           test -s "$sandbox/proof/sample.json"
       - name: Verify package dependencies, Swift size and portability
+        if: ${{ always() && steps.build.outcome == 'success' }}
         working-directory: client
         timeout-minutes: 12
         run: |
@@ -278,3 +290,12 @@ jobs:
             python3 -B "tools/$check" --ci || failures=1
           done
           exit "$failures"
+      - name: Retain only fresh offline sample proof
+        if: ${{ always() && env.CLAW_SAMPLE_PROOF != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegramhost-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CLAW_SAMPLE_PROOF }}/*
+          if-no-files-found: error
+          retention-days: 3
+          include-hidden-files: false
