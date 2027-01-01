@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '543a38bcf8a8aecc652eabfa0da192353ce78206' && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '67cd5bb98b30e6932363b8d45e92ba5e0b62e9c3' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
@@ -104,31 +104,44 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B -m unittest -q test_pages test_pages_terminal
-      - name: Full debug build with default TelegramHost scheduling
+      - name: Build and package the exact baseline once
         id: build
         working-directory: client
         timeout-minutes: 165
         run: |
           set -euo pipefail
+          umask 077
           /usr/bin/python3 -c 'import shutil; assert shutil.disk_usage(".").free >= 20*1024**3, "Less than 20 GiB free after engine staging"'
-          python3 -B packages/TelegramHost/build.py --configuration debug --engine "$RUNNER_TEMP/engine"
-          test -x packages/TelegramHost/.build/debug/Telegram
+          test "$(git hash-object --no-filters tools/package-app/package.py)" = 5e8e4ba75dc4d475e4760d58f742161e8a7d07c5
+          test "$(git hash-object --no-filters packages/TelegramHost/package.json)" = da8a28578b94d39d47433912d24f5c5bfcb7d6d6
+          mkdir "$RUNNER_TEMP/retained" "$RUNNER_TEMP/package-home" "$RUNNER_TEMP/package-cargo"
+          rustup_home="$(rustup show home)"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$RUNNER_TEMP/package-cargo" RUSTUP_HOME="$rustup_home" \
+            LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com: \
+            CARGO_INCREMENTAL=0 TELEGRAM_ENGINE="$RUNNER_TEMP/engine" \
+            python3 -B tools/package-app/package.py --tree packages/TelegramHost --configuration debug \
+              "$RUNNER_TEMP/retained/Telegram-linux-x86_64" 2> >(tee "$RUNNER_TEMP/retained/package.stderr" >&2)
+          test -x "$RUNNER_TEMP/retained/Telegram-linux-x86_64/Telegram"
+          test -x "$RUNNER_TEMP/retained/Telegram-linux-x86_64/Telegram.bin"
+          test -s "$RUNNER_TEMP/retained/Telegram-linux-x86_64.tar.gz"
           git diff --exit-code --stat --ignore-submodules=all
           test "$(git rev-parse HEAD)" = "$CLIENT_REV"
-          sha256sum packages/TelegramHost/.build/debug/Telegram
+          sha256sum "$RUNNER_TEMP/retained/Telegram-linux-x86_64.tar.gz"
           df -h .
-      - name: Inspect the offline sample on a private X display
+      - name: Smoke and inspect the packaged baseline offline
+        id: sample
         working-directory: client
         timeout-minutes: 9
         run: |
           set -euo pipefail
-          app="$(realpath packages/TelegramHost/.build/debug/Telegram)"
-          case "$app" in "$PWD"/packages/TelegramHost/.build/*/Telegram) ;; *) exit 1 ;; esac
+          app="$(realpath "$RUNNER_TEMP/retained/Telegram-linux-x86_64/Telegram")"
+          test "$app" = "$RUNNER_TEMP/retained/Telegram-linux-x86_64/Telegram"
+          archive="$RUNNER_TEMP/retained/Telegram-linux-x86_64.tar.gz"
+          packager="$PWD/tools/package-app/package.py"
           sandbox="$(mktemp -d "$RUNNER_TEMP/offline.XXXXXXXX")"
           mkdir -m 700 "$sandbox/run" "$sandbox/home" "$sandbox/sample" "$sandbox/survey-sample" "$sandbox/root" "$sandbox/proof"
           echo "CLAW_SAMPLE_PROOF=$sandbox/proof" >> "$GITHUB_ENV"
-          runtime="$(dirname "$(realpath "$(command -v swift)")")/../lib/swift/linux"
-          test -r "$runtime/libswiftCore.so"
           cat > "$sandbox/inspect.py" <<'PY'
           import hashlib, json, os, re, shutil, socket, subprocess, sys, time
           from pathlib import Path
@@ -275,7 +288,7 @@ jobs:
                       with open(path,'rb') as src: return hashlib.file_digest(src,'sha256').hexdigest()
                   data=dict(client=source,ios=ios,loom=loom,mode='debug --sample --day',size=frame.size,
                             elapsed=round(elapsed,1),network='none',os='ubuntu-24.04 x86_64',
-                            binary_sha256=digest(app),png_sha256=digest(shot),
+                            binary_sha256=digest(Path(app).with_name('Telegram.bin')),launcher_sha256=digest(Path(app)),png_sha256=digest(shot),
                             page='settings.notifications',text_count=text_count,
                             coverage='Baseline in a fresh sample. Discovery and one press with a response, reopened screen and window capture. Not a feature regression suite.')
                   print(json.dumps(data))
@@ -289,17 +302,29 @@ jobs:
                           proc.wait()
           if __name__=='__main__': main()
           PY
+          cat > "$sandbox/smoke.py" <<'PYSMOKE'
+          import importlib.util, os, socket, sys
+          from pathlib import Path
+          if os.geteuid()==0 or {name for _,name in socket.if_nameindex()}!={'lo'}:
+              raise RuntimeError('Offline isolation not established')
+          spec=importlib.util.spec_from_file_location('pinned_packager',sys.argv[1])
+          module=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          module.smoke(Path(sys.argv[2]),'Telegram',['--open','settings.general','--wait','10'])
+          PYSMOKE
           sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- /usr/bin/env -i \
             HOME="$sandbox/home" XDG_RUNTIME_DIR="$sandbox/run" LANG=C.UTF-8 PATH=/usr/bin:/bin \
-            TG_ISOLATED_PROFILE=telegramhost-offline-sample LD_LIBRARY_PATH="$runtime" \
+            TG_ISOLATED_PROFILE=telegramhost-offline-sample \
             LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
             dbus-run-session -- xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' /bin/bash -euc '
               openbox >/dev/null 2>&1 &
+              /usr/bin/python3 -I "$1/smoke.py" "$7" "$8"
               exec /usr/bin/python3 -I "$1/inspect.py" "$2" "$1" "$3" "$4" "$5" "$6"
-            ' check "$sandbox" "$app" "$sandbox/proof" "$CLIENT_REV" "$IOS_REV" "$(git rev-parse HEAD:packages/Loom)"
+            ' check "$sandbox" "$app" "$sandbox/proof" "$CLIENT_REV" "$IOS_REV" "$(git rev-parse HEAD:packages/Loom)" "$packager" "$archive"
           test -s "$sandbox/proof/sample.png"
           test -s "$sandbox/proof/sample.json"
       - name: Verify package dependencies, Swift size and portability
+        id: lint
         if: ${{ always() && steps.build.outcome == 'success' }}
         working-directory: client
         timeout-minutes: 12
@@ -318,4 +343,199 @@ jobs:
           path: ${{ env.CLAW_SAMPLE_PROOF }}/*
           if-no-files-found: error
           retention-days: 3
+          include-hidden-files: false
+      - name: Verify the bounded whole-package artifact and write its receipt
+        if: ${{ success() && steps.build.outcome == 'success' && steps.sample.outcome == 'success' && steps.lint.outcome == 'success' }}
+        working-directory: client
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PYRETAIN'
+          """Bounded baseline package retention; never grants a client Session or admission."""
+          import ast
+          import gzip
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import stat
+          import struct
+          import subprocess
+          import tarfile
+          
+          NAME = 'Telegram-linux-x86_64'
+          MAX_FILES = 30000
+          MAX_EXPANDED = 2 * 1024**3
+          MAX_ARCHIVE = 1024**3
+          MAX_RECEIPT = 16 * 1024**2
+          PINS = {'client':'45cd692d7b9db90c591af435d1911767da8fb797',
+                  'ios':'f60d4c2546c93fd5fd5e303bdcbb4e7c66a5f61a',
+                  'loom':'bb9c48db5209130ebda3770a8c7c200b570fe4bf'}
+          SOURCE_BLOBS = {'tools/package-app/package.py':'5e8e4ba75dc4d475e4760d58f742161e8a7d07c5',
+                          'packages/TelegramHost/package.json':'da8a28578b94d39d47433912d24f5c5bfcb7d6d6',
+                          'packages/TelegramHost/build.py':'dd566fd06efffb56ca43d72a2bf8747355bc13f2',
+                          'tools/engine/stage.py':'dc5f60264c7637f2ea8fd8c38368e8c07d4d8f38'}
+          MODULES = ('packages/Loom','submodules/tgcalls','submodules/tg_owt','submodules/tlottie',
+                     'submodules/libprisma','submodules/tinyasr','third-party/widget-sandbox',
+                     'third-party/twidget','tools/agent-harness')
+          
+          def need(ok, reason):
+              if not ok: raise ValueError(reason)
+          
+          def digest(path):
+              with path.open('rb') as src: return hashlib.file_digest(src,'sha256').hexdigest()
+          
+          def blob(path):
+              data=path.read_bytes()
+              return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          
+          def regular(path):
+              info=path.lstat()
+              need(stat.S_ISREG(info.st_mode) and info.st_nlink==1,'regular-single-link-required')
+              need(not info.st_mode & 0o7000,'special-permissions')
+              return info
+          
+          def elf_loader(data):
+              need(len(data)>=64 and data[:6]==b'\x7fELF\x02\x01' and struct.unpack_from('<H',data,18)[0]==62,'ELF64-x86_64-required')
+              offset=struct.unpack_from('<Q',data,32)[0]
+              size,count=struct.unpack_from('<HH',data,54)
+              need(size==56 and 0<count<=256 and offset+size*count<=len(data),'bounded-ELF-program-headers')
+              found=[]
+              for at in range(offset,offset+size*count,size):
+                  if struct.unpack_from('<I',data,at)[0]!=3: continue
+                  start,length=struct.unpack_from('<Q',data,at+8)[0],struct.unpack_from('<Q',data,at+32)[0]
+                  need(0<length<=128 and start+length<=len(data),'bounded-ELF-interpreter')
+                  raw=data[start:start+length]
+                  need(raw.endswith(b'\0') and b'\0' not in raw[:-1],'ELF-interpreter-string')
+                  found.append(raw[:-1].decode('ascii'))
+              need(found==['/lib64/ld-linux-x86-64.so.2'],'unexpected-ELF-interpreter')
+              return found[0]
+          
+          def safe_name(value):
+              need(type(value) is str and 0<len(value)<=512 and value.isprintable() and '\\' not in value and '\0' not in value,'archive-name')
+              p=PurePosixPath(value)
+              need(not p.is_absolute() and p.parts and p.parts[0]==NAME and all(v not in ('','.','..') for v in value.split('/')),'archive-path')
+              need(not any(v.casefold() in ('.git','.ssh','.aws','.codex','.config','tdata','credentials','auth.json') for v in p.parts),'private-runtime-path')
+              return p.as_posix()
+          
+          def inventory(folder, description, helpers):
+              need(folder.name==NAME and folder.is_dir() and not folder.is_symlink(),'package-folder')
+              rows={};total=0;count=0
+              for path in sorted(folder.rglob('*')):
+                  count+=1;need(count<=MAX_FILES,'package-file-count')
+                  rel=path.relative_to(folder).as_posix();safe_name(NAME+'/'+rel)
+                  info=path.lstat();need(not info.st_mode & 0o7000,'special-permissions')
+                  if stat.S_ISDIR(info.st_mode): continue
+                  regular(path);total+=info.st_size;need(total<=MAX_EXPANDED,'package-expanded-size')
+                  rows[rel]={'bytes':info.st_size,'sha256':digest(path),'mode':stat.S_IMODE(info.st_mode)}
+              needed={'Telegram','Telegram.bin','Info.plist',*helpers,*description['licenses'],*description.get('ffmpegLicenses',{})}
+              need(needed<=rows.keys(),'missing-program-helper-or-license')
+              need(any(k.startswith('lib/') and k.endswith('.so') for k in rows),'missing-runtime-libraries')
+              need(any('.resources/' in k or '.bundle/' in k for k in rows),'missing-resource-bundles')
+              need(any(k.startswith('licenses/') for k in rows),'missing-dependency-licenses')
+              need((folder/'Telegram').read_bytes().startswith(b'#!/bin/sh'),'launcher-required')
+              with (folder/'Telegram.bin').open('rb') as src: loader=elf_loader(src.read(65536))
+              need(all(rows[k]['mode'] & 0o111 for k in ('Telegram','Telegram.bin',*helpers)),'program-not-executable')
+              return rows,total,loader
+          
+          class Limited(io.RawIOBase):
+              def __init__(self,src): self.src=src;self.seen=0;self.last_nonzero=-1
+              def readable(self): return True
+              def read(self,size=-1):
+                  need(0<=size<=MAX_EXPANDED+16*1024**2,'bounded-gzip-read')
+                  data=self.src.read(size)
+                  if tail:=data.rstrip(b'\0'): self.last_nonzero=self.seen+len(tail)-1
+                  self.seen+=len(data)
+                  need(self.seen<=MAX_EXPANDED+16*1024**2,'archive-expanded-bound')
+                  return data
+          
+          def archive_matches(path, rows):
+              info=regular(path);need(0<info.st_size<=MAX_ARCHIVE,'archive-compressed-size')
+              found={};seen=set();total=count=end=0
+              with gzip.open(path,'rb') as raw:
+                limited=Limited(raw)
+                with tarfile.open(fileobj=limited,mode='r|') as src:
+                  for member in src:
+                      count+=1;need(count<=MAX_FILES+1,'archive-member-count')
+                      name=safe_name(member.name);need(name not in seen,'duplicate-archive-member');seen.add(name)
+                      need(not member.mode & 0o7000 and (member.isdir() or member.isfile()),'archive-link-or-special')
+                      end=max(end,member.offset_data+((member.size+511)//512)*512)
+                      if member.isdir(): continue
+                      rel=str(PurePosixPath(name).relative_to(NAME));need(rel in rows,'extra-archive-file')
+                      need(0<=member.size<=MAX_EXPANDED,'archive-file-size');total+=member.size
+                      need(total<=MAX_EXPANDED and member.size==rows[rel]['bytes'],'archive-expanded-size')
+                      h=hashlib.sha256();stream=src.extractfile(member);read=0
+                      while data:=stream.read(1024**2): h.update(data);read+=len(data)
+                      need(read==member.size and h.hexdigest()==rows[rel]['sha256'] and member.mode==rows[rel]['mode'],'archive-file-mismatch')
+                      found[rel]=True
+                while limited.read(1024**2): pass
+                need(limited.last_nonzero<end,'nonzero-archive-trailer')
+              need(found.keys()==rows.keys(),'missing-archive-file')
+              return info.st_size,digest(path)
+          
+          def git(tree,*args):
+              env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','GIT_ALLOW_PROTOCOL':'','GIT_NO_LAZY_FETCH':'1','GIT_TERMINAL_PROMPT':'0'}
+              p=subprocess.run(['/usr/bin/git','-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','submodule.recurse=false','-C',str(tree),*args],env=env,check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+              need(len(p.stdout)<1024**2,'source-graph-size');return p.stdout.decode().strip()
+          
+          def source_graph(tree):
+              need(git(tree,'rev-parse','HEAD')==PINS['client'],'client-pin')
+              for path,wanted in SOURCE_BLOBS.items(): need(blob(tree/path)==wanted,'source-file-pin')
+              graph={}
+              for rel in MODULES:
+                  expected=git(tree,'rev-parse','HEAD:'+rel);actual=git(tree/rel,'rev-parse','HEAD')
+                  need(expected==actual and re.fullmatch('[0-9a-f]{40}',actual),'submodule-pin');graph[rel]=actual
+              need(graph['packages/Loom']==PINS['loom'],'loom-pin')
+              ios=tree/'submodules/telegram-ios';need(git(ios,'rev-parse','HEAD')==PINS['ios'],'ios-pin')
+              graph['submodules/telegram-ios']=PINS['ios']
+              for rel in ('third-party/mtproto-engine','third-party/td/td'):
+                  expected=git(ios,'rev-parse','HEAD:'+rel);actual=git(ios/rel,'rev-parse','HEAD')
+                  need(expected==actual and re.fullmatch('[0-9a-f]{40}',actual),'ios-submodule-pin');graph['submodules/telegram-ios/'+rel]=actual
+              return graph
+          
+          def main():
+              tree=Path.cwd();root=Path(os.environ['RUNNER_TEMP'])/'retained';folder=root/NAME
+              graph=source_graph(tree)
+              description=json.loads((tree/'packages/TelegramHost/package.json').read_text())
+              helper_node=next(n.value for n in ast.parse((tree/'packages/TelegramHost/build.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='HELPERS' for t in n.targets))
+              helpers=[v for group in ast.literal_eval(helper_node).values() for v in group]
+              stderr=root/'package.stderr';need(regular(stderr).st_size<=64*1024**2,'package-stderr-bound')
+              need(b'not ready to be given away:' not in stderr.read_bytes(),'unresolved-library-license')
+              rows,total,loader=inventory(folder,description,helpers)
+              archive=root/(NAME+'.tar.gz');compressed,archive_sha=archive_matches(archive,rows)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT'];head=os.environ['GITHUB_SHA']
+              need(run.isdigit() and int(run)>0 and attempt=='1' and re.fullmatch('[0-9a-f]{40}',head),'CI-identity')
+              need(os.environ['GITHUB_REPOSITORY']=='Kapuletti27/telegram-macos','CI-repository')
+              versions={}
+              for command in ('swift','cargo','rustc','python3'):
+                  result=subprocess.run([command,'--version'],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+                  need(len(result.stdout)<=4096,'toolchain-version-bound')
+                  versions[command]=result.stdout.decode('utf-8','strict').strip()
+              receipt={'schema':1,'scope':'baseline package retention only','repository':'Kapuletti27/telegram-macos','workflow_head':head,'run_id':int(run),'run_attempt':1,
+                       'source_pins':PINS,'source_graph':graph,'verified_source_blobs':SOURCE_BLOBS,'runner':'ubuntu-24.04 x86_64 standard github-hosted',
+                       'toolchain_versions':versions,'source_graph_scope':'listed exact checkout HEADs; not a complete recursive clean-tree attestation',
+                       'package':{'name':archive.name,'bytes':compressed,'sha256':archive_sha,'expanded_bytes':total,'files':rows,'interpreter':loader},
+                       'checks':{'packager_build':'success','packager_library_checks':'success','strict_offline_packaged_smoke':'success','offline_baseline_survey_discover_press':'success','lint_deps':'success','lint_swift_size':'success','lint_portable':'success'},
+                       'privacy':{'fresh_home_and_data':True,'no_account':True,'network':'strict unshare namespace','secrets_referenced':False,'symbols_retained':False},
+                       'accepted_session':False,'qualification':False,'task_feature_regression':False}
+              data=(json.dumps(receipt,sort_keys=True,indent=2)+'\n').encode();need(len(data)<=MAX_RECEIPT,'receipt-size')
+              dest=root/'package-receipt.json'
+              with dest.open('xb') as f:f.write(data)
+              print('Baseline package only:',archive.name,compressed,archive_sha)
+          
+          if __name__=='__main__': main()
+          PYRETAIN
+      - name: Retain the runnable baseline package without symbols or account data
+        if: ${{ success() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegramhost-linux-package-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/retained/Telegram-linux-x86_64.tar.gz
+            ${{ runner.temp }}/retained/package-receipt.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
           include-hidden-files: false
