@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   linux:
-    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == '67cd5bb98b30e6932363b8d45e92ba5e0b62e9c3' && github.run_attempt == 1
+    if: github.repository == 'Kapuletti27/telegram-macos' && github.event.repository.private == false && github.event.before == 'cdbccdc42a1ff840969f7beaba2d277326fb46a8' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 235
     defaults:
@@ -98,6 +98,25 @@ jobs:
           python3 -B tools/engine/stage.py "$RUNNER_TEMP/engine"
           git diff --exit-code --ignore-submodules=all --stat
           df -h .
+      - name: Verify the pinned Rust toolchain before the native package build
+        working-directory: client
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          umask 077
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="$(rustup show home)"
+          test -x "$cargo_home/bin/rustup"
+          test "$(command -v cargo)" = "$cargo_home/bin/cargo"
+          toolchain="$(/usr/bin/python3 -c 'import tomllib; print(tomllib.load(open("submodules/telegram-ios/third-party/mtproto-engine/rust-toolchain.toml","rb"))["toolchain"]["channel"])')"
+          test "$toolchain" = 1.96.1
+          mkdir -m 700 "$RUNNER_TEMP/package-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" LANG=C.UTF-8 \
+            "$cargo_home/bin/rustup" toolchain install "$toolchain" --profile minimal
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" LANG=C.UTF-8 \
+            "$cargo_home/bin/rustup" run "$toolchain" rustc --version
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" LANG=C.UTF-8 RUSTUP_TOOLCHAIN="$toolchain" \
+            "$cargo_home/bin/cargo" --version
       - name: Check TelegramHost page tooling
         working-directory: client/packages/TelegramHost
         timeout-minutes: 4
@@ -114,9 +133,10 @@ jobs:
           /usr/bin/python3 -c 'import shutil; assert shutil.disk_usage(".").free >= 20*1024**3, "Less than 20 GiB free after engine staging"'
           test "$(git hash-object --no-filters tools/package-app/package.py)" = 5e8e4ba75dc4d475e4760d58f742161e8a7d07c5
           test "$(git hash-object --no-filters packages/TelegramHost/package.json)" = da8a28578b94d39d47433912d24f5c5bfcb7d6d6
-          mkdir "$RUNNER_TEMP/retained" "$RUNNER_TEMP/package-home" "$RUNNER_TEMP/package-cargo"
+          mkdir "$RUNNER_TEMP/retained"
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           rustup_home="$(rustup show home)"
-          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$RUNNER_TEMP/package-cargo" RUSTUP_HOME="$rustup_home" \
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/package-home" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" CARGO="$cargo_home/bin/cargo" \
             LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com: \
             CARGO_INCREMENTAL=0 TELEGRAM_ENGINE="$RUNNER_TEMP/engine" \
